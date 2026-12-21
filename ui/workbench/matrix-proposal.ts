@@ -1,6 +1,7 @@
+import { propertyUpdate } from "./property-update.ts";
 import type { Operation } from "../../src/application/commands.ts";
 import type { Fields, SchemaObject } from "../../src/core/model.ts";
-import { requiredField } from "./authoring-policy.ts";
+import { proposedFields, linkDefaults } from "./authoring-fields.ts";
 import type {
   ArtifactDraft,
   MatrixDraft,
@@ -24,22 +25,13 @@ export function duplicateTarget(model: MatrixModel, draft: RelationshipDraft, ke
   );
 }
 function artifactProposal(context: Context, draft: ArtifactDraft | RootDraft): Result {
-  const type =
-    draft.kind === "root" ? draft.type : (context.model.records.get(draft.key)?.type ?? "");
-  if (
-    !draft.title.trim() ||
-    (requiredField(context.data.schema, "entityTypes", type, "statement") &&
-      !draft.statement.trim()) ||
-    (draft.kind === "root" && !draft.key.trim())
-  )
-    return invalid();
-  const fields: Fields = {
-    ...(draft.kind === "artifact" ? draft.fields : {}),
-    title: draft.title.trim(),
-    ...(draft.statement.trim() || draft.kind === "artifact"
-      ? { statement: draft.statement.trim() }
-      : {}),
-  };
+  const type = draft.type;
+  if (!draft.key.trim()) return invalid("Enter an identifier.");
+  const fields = proposedFields(
+    context.data.schema.entityTypes[type].fields,
+    draft.changes,
+    draft.kind === "artifact" ? draft.fields : {},
+  );
   return {
     status: "ready",
     selected: draft.key.trim(),
@@ -50,57 +42,42 @@ function artifactProposal(context: Context, draft: ArtifactDraft | RootDraft): R
             id: draft.id,
             input: { type: draft.type, key: draft.key.trim(), fields },
           }
-        : { op: "entity.update", id: draft.id, expectedVersion: draft.version, input: { fields } },
+        : propertyUpdate(draft, fields),
     ],
   };
 }
 function relationshipFields(context: Context, draft: RelationshipDraft): Fields {
-  const definition = context.data.schema.relationshipTypes[draft.type];
-  return {
+  const definitions = context.data.schema.relationshipTypes[draft.type].fields;
+  return proposedFields(definitions, draft.linkChanges, {
+    ...(draft.mode === "add" ? linkDefaults(definitions, draft.sourceVersion) : {}),
     ...draft.fields,
-    ...(draft.scope.trim() ? { scope: draft.scope.trim() } : {}),
-    ...(definition?.fields.source_version
-      ? { source_version: draft.fields.source_version ?? draft.sourceVersion }
-      : {}),
-    ...(definition?.fields.review ? { review: draft.fields.review ?? "Not reviewed" } : {}),
-  };
+  });
 }
 function newTargetOperation(context: Context, draft: RelationshipDraft): Operation | null {
-  if (!draft.newId || !draft.key?.trim() || !draft.title?.trim()) return null;
-  const statement = draft.statement?.trim() ?? "";
-  if (
-    requiredField(context.data.schema, "entityTypes", draft.targetType, "statement") &&
-    !statement
-  )
-    return null;
+  if (!draft.newId || !draft.key?.trim()) return null;
+  const fields = proposedFields(
+    context.data.schema.entityTypes[draft.targetType].fields,
+    draft.changes,
+  );
   return {
     op: "entity.create",
     id: draft.newId,
-    input: {
-      type: draft.targetType,
-      key: draft.key.trim(),
-      fields: { title: draft.title.trim(), ...(statement ? { statement } : {}) },
-    },
+    input: { type: draft.targetType, key: draft.key.trim(), fields },
   };
 }
 function relationshipProposal(context: Context, draft: RelationshipDraft): Result {
   const target = draft.create ? null : context.model.records.get(draft.targetKey);
-  if (
-    (requiredField(context.data.schema, "relationshipTypes", draft.type, "scope") &&
-      !draft.scope.trim()) ||
-    (!draft.create && !target)
-  )
-    return invalid("Choose a target and describe the relationship scope.");
+  if (!draft.create && !target) return invalid("Choose a target.");
   if (target && duplicateTarget(context.model, draft, target.key))
     return invalid("This artifact is already linked by this relationship type.");
   const operations: Operation[] = [];
   if (draft.create) {
     const entity = newTargetOperation(context, draft);
-    if (!entity) return invalid();
+    if (!entity) return invalid("Enter an identifier.");
     operations.push(entity);
   }
   const targetId = draft.targetId ?? draft.newId;
-  if (!targetId) return invalid("Choose a target and describe the relationship scope.");
+  if (!targetId) return invalid("Choose a target.");
   const input = {
     source: draft.sourceId,
     target: targetId,
@@ -125,7 +102,13 @@ function relationshipProposal(context: Context, draft: RelationshipDraft): Resul
 }
 /** Build one guarded native proposal without changing the draft, model, or DOM. */
 export function matrixProposal(context: Context, draft: MatrixDraft): Result {
-  return draft.kind === "relationship"
-    ? relationshipProposal(context, draft)
-    : artifactProposal(context, draft);
+  if (draft.schemaVersion !== context.data.schema.version)
+    return invalid("The model changed. Review your draft before reopening the editor.");
+  try {
+    return draft.kind === "relationship"
+      ? relationshipProposal(context, draft)
+      : artifactProposal(context, draft);
+  } catch (error) {
+    return invalid(error instanceof Error ? error.message : String(error));
+  }
 }

@@ -31,6 +31,7 @@ function matrixSteps(value: unknown) {
 const fields = [
   "selected",
   "selectedId",
+  "collectionId",
   "recordIds",
   "visible",
   "baseScope",
@@ -92,7 +93,7 @@ function compatibleField(context: ContextState, state: ContextState, field: stri
         [...ids].every(([k, id]) => typeof k === "string" && typeof id === "string"))
     );
   }
-  if (field === "selectedId")
+  if (field === "selectedId" || field === "collectionId")
     return context[field] === undefined || typeof context[field] === "string";
   if (!Object.hasOwn(context, field)) return state[field] === undefined;
   const value = context[field],
@@ -113,7 +114,7 @@ function validContext(
   if (context.revision < 0 || context.revision > head) return false;
   if (
     typeof context.perspective !== "string" ||
-    !["graph", "matrix", "history"].includes(context.perspective)
+    !["graph", "table", "matrix", "history"].includes(context.perspective)
   )
     return false;
   return (

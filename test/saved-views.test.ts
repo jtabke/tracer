@@ -13,6 +13,75 @@ const schema = {
   entityTypes: { requirement: { fields: {} }, design: { fields: {} } },
   relationshipTypes: { realized_by: { source: ["requirement"], target: ["design"], fields: {} } },
 };
+test("record collections survive reopen without engineering history and reject incompatible queries", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tracer-collection-"));
+  const path = join(directory, "records.sqlite");
+  let db = new SQLiteRepository(path);
+  t.after(() => {
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  let tracer = new Tracer(db);
+  await tracer.setSchema(
+    {
+      ...schema,
+      entityTypes: {
+        ...schema.entityTypes,
+        requirement: {
+          fields: {
+            score: { type: "number" },
+            flag: { type: "boolean" },
+            title: { type: "string" },
+            data: { type: "json" },
+          },
+        },
+      },
+    },
+    0,
+    { actor: "test" },
+  );
+  const definition: ViewDefinition = {
+    kind: "collection",
+    type: "requirement",
+    columns: ["flag", "score"],
+    outgoing: "realized_by",
+    filter: { field: "flag", operator: "equals", value: false },
+    sort: { field: "score", direction: "desc" },
+  };
+  const input = { name: "Unverified", expectedSchemaVersion: 1, expectedVersion: 0, definition };
+  const saved = await tracer.savedViews.save(input);
+  db.close();
+  db = new SQLiteRepository(path);
+  tracer = new Tracer(db);
+  assert.deepEqual((await tracer.savedViews.list())[0], saved);
+  assert.deepEqual((await tracer.exportProject()).savedViews, [saved]);
+  for (const change of [
+    { columns: ["title", "title"] },
+    { columns: ["missing"] },
+    { incoming: "realized_by" },
+    { outgoing: "bad" },
+    { filter: { field: "flag", operator: "equals", value: "false" } },
+    { filter: { field: "score", operator: "contains", value: 2 } },
+    { sort: { field: "data", direction: "asc" } },
+    { sort: { field: "flag", direction: "sql" } },
+    { sort: { field: "score", direction: "asc", raw: 1 } },
+    { rowIds: ["immutable"] },
+  ]) {
+    await assert.rejects(
+      tracer.savedViews.save({
+        ...input,
+        name: "Bad",
+        definition: { ...definition, ...change } as ViewDefinition,
+      }),
+    );
+  }
+  await tracer.savedViews.save({ ...input, id: saved.id, expectedVersion: 1, name: "Renamed" });
+  await assert.rejects(
+    tracer.savedViews.save({ ...input, id: saved.id, expectedVersion: 1 }),
+    /changed/,
+  );
+  assert.equal(await tracer.workspaceClock(), 1);
+});
 const chain: ViewDefinition = {
   kind: "chain",
   type: "requirement",

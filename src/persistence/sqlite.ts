@@ -15,6 +15,7 @@ import type {
   Page,
 } from "../core/model.ts";
 import { orderedRelationships } from "./workspace-relationships.ts";
+import { collectionPage } from "./collection-page.ts";
 import { workspaceViewTransaction } from "./workspace-views.ts";
 import { configurationTransaction } from "./configurations.ts";
 import { baselineTransaction } from "./baselines.ts";
@@ -297,6 +298,10 @@ export class SQLiteRepository implements Repository {
             limit,
             (item) => item.id,
           );
+        },
+        collectionPage: async (type, scope, offset, limit) => {
+          check();
+          return collectionPage(this.db, type, scope, offset, limit);
         },
         entityPredecessor: async (id, type) => {
           check();

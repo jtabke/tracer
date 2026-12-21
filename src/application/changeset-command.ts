@@ -25,6 +25,7 @@ export function changesetIntent(input: ChangesetInput, provenance: Provenance): 
       JSON.stringify({
         expectedSchemaVersion: input.expectedSchemaVersion,
         expectedProjectRevision: input.expectedProjectRevision,
+        expectedEvidenceRevision: input.expectedEvidenceRevision,
         operations: input.operations,
         provenance,
       }),

@@ -2,17 +2,12 @@ import { traceIndex } from "./trace-table.ts";
 import { escapeHtml as esc, mono } from "./html.ts";
 import { inRange } from "./matrix-selection.ts";
 import { duplicateTarget } from "./matrix-proposal.ts";
-import { requiredField } from "./authoring-policy.ts";
+import { fieldControls, primaryField, linkDefaults } from "./authoring-fields.ts";
 import { allowedTypes } from "./relationship-policy.ts";
 import { typeName, titleCase } from "./presentation.ts";
 import { ancestorSpans } from "./matrix-spans.ts";
 import type { WorkspaceEntity, WorkspaceRelationship } from "./workspace-snapshot.ts";
-import type {
-  MatrixDraft,
-  MatrixEditorContext,
-  RelationshipDraft,
-  RootDraft,
-} from "./matrix-types.ts";
+import type { MatrixDraft, MatrixEditorContext, RelationshipDraft } from "./matrix-types.ts";
 
 type MatrixRenderContext = Pick<
   MatrixEditorContext,
@@ -28,11 +23,6 @@ const shortTypes: Record<string, string> = {
 };
 const shortType = (type: string) => shortTypes[type] ?? typeName(type).toLowerCase();
 
-function draftEntityType(draft: MatrixDraft) {
-  if (draft.kind === "root") return draft.type;
-  if (draft.kind === "relationship") return draft.targetType;
-  return "";
-}
 function editorDisabled(context: MatrixRenderContext) {
   return context.state.saving ||
     context.state.readBlocked ||
@@ -64,35 +54,52 @@ function editor(context: MatrixRenderContext, draft: MatrixDraft) {
           : "Link existing artifact";
   }
 
-  function renderRelationshipScope() {
-    if (
-      draft.kind === "relationship" &&
-      (draft.targetKey || draft.create) &&
-      (scopeRequired || draft.scope || draft.expanded) &&
-      (!draft.create || draft.expanded)
-    )
-      return `<label>Relationship scope${scopeRequired ? " · Required" : " · Optional"}<input name="scope" ${scopeRequired ? "required" : ""} placeholder="Why are these artifacts linked?" value="${esc(draft.scope)}"></label>`;
-    return "";
+  function renderRelationshipFields() {
+    if (draft.kind !== "relationship" || (!draft.targetKey && !draft.create)) return "";
+    const definitions = data.schema.relationshipTypes[draft.type]?.fields ?? {};
+    const defaults = draft.mode === "add" ? linkDefaults(definitions, draft.sourceVersion) : {};
+    return fieldControls(definitions, draft.linkChanges, {
+      link: true,
+      captured: { ...defaults, ...draft.fields },
+      show: (name, field) =>
+        draft.fullDetails ||
+        (!Object.hasOwn(defaults, name) &&
+          (name !== "scope" ||
+            field.required ||
+            Boolean(draft.linkChanges.scope) ||
+            draft.expanded ||
+            draft.mode === "replace")),
+    });
   }
   function renderEntityFields(draft: MatrixDraft) {
-    function renderExpandedCreationFields(draft: RootDraft | RelationshipDraft) {
-      return draft.expanded
-        ? `<label>Statement${statementRequired ? " · Required" : ""}<textarea name="statement" ${statementRequired ? "required" : ""}>${esc(draft.statement)}</textarea></label>${draft.fullDetails ? `<label>Identifier<input name="key" required value="${esc(draft.key)}"></label>` : ""}${
-            draft.kind === "root" && draft.fullDetails
-              ? `<label>Type<select name="type">${Object.keys(data.schema.entityTypes)
-                  .map(
-                    (type) =>
-                      `<option value="${esc(type)}" ${type === draft.type ? "selected" : ""}>${esc(typeName(type))}</option>`,
-                  )
-                  .join("")}</select></label>`
-              : ""
-          }`
-        : "";
-    }
-
-    return draft.kind === "root" || (draft.kind === "relationship" && draft.create)
-      ? `<p class="cell-editor-heading">${esc(typeName(entityType))} · ${esc(draft.key)}</p><label>Title<input name="title" required value="${esc(draft.title)}" placeholder="What needs to be recorded?"></label>${renderExpandedCreationFields(draft)}${!draft.fullDetails ? '<button type="button" data-cell-details>More fields</button>' : ""}`
-      : `<label>Title<input name="title" required value="${esc(draft.title)}"></label>${draft.kind === "artifact" && draft.quickTitle ? "" : `<label>Statement<textarea name="statement" required>${esc(draft.statement)}</textarea></label>`}`;
+    const type = draft.kind === "relationship" ? draft.targetType : draft.type;
+    const definitions = data.schema.entityTypes[type]?.fields ?? {};
+    const primary = primaryField(definitions);
+    const creating = draft.kind !== "artifact";
+    const controls = fieldControls(definitions, draft.changes, {
+      captured: draft.kind === "artifact" ? draft.fields : {},
+      show: (name, field) =>
+        name === primary ||
+        (draft.kind === "artifact"
+          ? !draft.quickTitle
+          : Boolean(draft.fullDetails || (draft.expanded && field.required))),
+    });
+    if (!creating) return controls || "<p>No editable fields for this type.</p>";
+    const heading = `<p class="cell-editor-heading">${esc(typeName(type))} · ${esc(draft.key)}</p>`;
+    if (!draft.fullDetails)
+      return heading + controls + '<button type="button" data-cell-details>More fields</button>';
+    const types = Object.keys(data.schema.entityTypes)
+      .map(
+        (value) =>
+          `<option value="${esc(value)}" ${value === type ? "selected" : ""}>${esc(typeName(value))}</option>`,
+      )
+      .join("");
+    return (
+      heading +
+      controls +
+      `<label>Identifier<input name="key" required value="${esc(draft.key)}"></label>` +
+      (draft.kind === "root" ? `<label>Type<select name="type">${types}</select></label>` : "")
+    );
   }
   function renderTargetPicker(draft: RelationshipDraft) {
     function renderMatchingArtifacts() {
@@ -124,18 +131,13 @@ function editor(context: MatrixRenderContext, draft: MatrixDraft) {
   if (context.native && context.native.mutations.snapshot().status === "unknown")
     return '<div class="cell-edit-note">Your cell proposal is retained. Inspect the saved result before continuing.<button data-grid-recover>Inspect saved result</button></div>';
   const newEntity = root || (draft.kind === "relationship" && draft.create);
-  const entityType = draftEntityType(draft);
-  const statementRequired = requiredField(data.schema, "entityTypes", entityType, "statement");
-  const scopeRequired =
-    draft.kind === "relationship" &&
-    requiredField(data.schema, "relationshipTypes", draft.type, "scope");
   const disabled = editorDisabled(context);
   let body =
     draft.kind === "relationship" && !newEntity
       ? renderTargetPicker(draft)
       : renderEntityFields(draft);
-  body += renderRelationshipScope();
-  return `<form id="${root ? "create-form" : "matrix-cell-form"}" class="cell-editor" aria-label="${renderEditorLabel()}">${renderRelationshipHeading()}${body}${draft.error ? `<p class="form-error" role="alert">${esc(draft.error)}</p>` : '<p class="form-error" role="alert"></p>'}<div class="cell-edit-actions"><button type="submit" ${disabled}>Save</button><button type="button" data-cell-cancel ${disabled}>Cancel</button>${renderEditArtifactAction()}</div>${draft.kind === "relationship" && draft.mode === "replace" ? '<p class="cell-edit-note">Updates this recorded relationship everywhere it appears.</p>' : ""}</form>`;
+  body += renderRelationshipFields();
+  return `<form id="${root ? "create-form" : "matrix-cell-form"}" class="cell-editor" aria-label="${renderEditorLabel()}">${renderRelationshipHeading()}${body}${draft.error ? `<p class="form-error" role="alert">${esc(draft.error)}</p>` : '<p class="form-error" role="alert"></p>'}<div class="cell-edit-actions"><button type="submit" ${disabled}>Save</button>${draft.kind === "artifact" ? `<button type="button" data-cell-preview ${disabled}>Preview change</button>` : ""}<button type="button" data-cell-cancel ${disabled}>Cancel</button>${renderEditArtifactAction()}</div>${draft.kind === "relationship" && draft.mode === "replace" ? '<p class="cell-edit-note">Updates this recorded relationship everywhere it appears.</p>' : ""}</form>`;
 }
 export function renderGrid(context: MatrixRenderContext) {
   const { state, projection, model, head, native } = context;

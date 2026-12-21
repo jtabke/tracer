@@ -1,3 +1,17 @@
+.context-actions .resume-edit {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--selected);
+  font-weight: 600;
+}
+.inline-edit > div,
+.editor-fields .edit-actions,
+.cell-editor .cell-edit-actions {
+  flex-wrap: wrap;
+}
+:is(.inspector, .cell-editor) :is([data-action="preview-edit"], [data-cell-preview]) {
+  color: var(--accent);
+}
 .inline-edit-label {
   display: block;
   margin: 0 0 8px;

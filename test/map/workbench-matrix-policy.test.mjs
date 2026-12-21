@@ -135,7 +135,8 @@ function relationship() {
     targetKey: "B",
     targetId: "target-captured",
     targetVersion: 2,
-    scope: " retained scope ",
+    linkChanges: { scope: " retained scope " },
+    changes: {},
     query: "",
     fields: { custom: "retained" },
   };
@@ -186,8 +187,7 @@ test("new-target creation is one atomic proposal and incomplete required fields 
       targetId: null,
       targetVersion: null,
       key: "C",
-      title: " Created ",
-      statement: " required statement ",
+      changes: { title: " Created ", statement: " required statement " },
     };
   const result = matrixProposal(current, draft);
   assert.equal(result.status, "ready");
@@ -203,7 +203,10 @@ test("new-target creation is one atomic proposal and incomplete required fields 
   });
   assert.equal(result.operations[1].input.target, "new-target");
   assert.equal(result.operations[1].expectedEndpoints.targetVersion, 1);
-  assert.equal(matrixProposal(current, { ...draft, statement: "" }).status, "invalid");
+  assert.equal(
+    matrixProposal(current, { ...draft, changes: { ...draft.changes, statement: "" } }).status,
+    "invalid",
+  );
 });
 test("artifact edits retain captured fields/version and schema-specific relationship defaults are explicit", () => {
   const current = context(),
@@ -215,8 +218,8 @@ test("artifact edits retain captured fields/version and schema-specific relation
       version: 4,
       schemaVersion: 1,
       key: "A",
-      title: " Updated ",
-      statement: " changed ",
+      type: "item",
+      changes: { title: " Updated ", statement: " changed " },
       fields: { custom: { retained: true } },
     };
   const result = matrixProposal(current, draft);
@@ -228,7 +231,10 @@ test("artifact edits retain captured fields/version and schema-specific relation
       input: { fields: { custom: { retained: true }, title: "Updated", statement: "changed" } },
     },
   ]);
-  assert.equal(matrixProposal(current, { ...draft, title: "" }).status, "invalid");
+  assert.equal(
+    matrixProposal(current, { ...draft, changes: { ...draft.changes, title: "" } }).status,
+    "invalid",
+  );
   Object.assign(current.data.schema.relationshipTypes.references.fields, {
     source_version: { type: "number" },
     review: { type: "string" },
@@ -237,6 +243,52 @@ test("artifact edits retain captured fields/version and schema-specific relation
   assert.equal(link.input.fields.source_version, 3);
   assert.equal(link.input.fields.review, "Not reviewed");
 });
+test("schema fields stay separate from form controls and cannot leak across schema versions", () => {
+  const current = context();
+  current.data.schema.entityTypes.item.fields = {
+    text: { type: "string", required: true },
+    key: { type: "number" },
+    ["__proto__"]: { type: "boolean" },
+    type: { type: "json" },
+    title: { type: "number" },
+  };
+  const draft = {
+    kind: "root",
+    type: "item",
+    schemaVersion: 1,
+    id: "new",
+    key: "NEW",
+    changes: { text: "  " },
+  };
+  assert.equal(matrixProposal(current, draft).status, "invalid");
+  draft.changes = { text: "Result", key: "0", ["__proto__"]: "false", type: "null" };
+  const result = matrixProposal(current, draft);
+  assert.deepEqual(result.operations[0].input, {
+    type: "item",
+    key: "NEW",
+    fields: { text: "Result", key: 0, ["__proto__"]: false, type: null },
+  });
+  current.data.schema.version++;
+  assert.equal(matrixProposal(current, draft).status, "invalid");
+});
+
+test("link annotations with different types are not synthesized; untouched properties survive", () => {
+  const current = context();
+  current.data.schema.relationshipTypes.references.fields = {
+    review: { type: "boolean", required: true },
+    source_version: { type: "string" },
+    weight: { type: "number" },
+  };
+  const draft = { ...relationship(), linkChanges: {} };
+  assert.equal(matrixProposal(current, draft).status, "invalid");
+  draft.linkChanges = { review: "false", weight: "0" };
+  assert.deepEqual(matrixProposal(current, draft).operations[0].input.fields, {
+    custom: "retained",
+    review: false,
+    weight: 0,
+  });
+});
+
 test("Matrix selection refreshes coalesce by logical cell and cannot run after disposal", () => {
   const callbacks = [],
     calls = [];

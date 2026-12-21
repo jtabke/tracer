@@ -1,5 +1,6 @@
 import { ensure, json, record } from "./model.ts";
 
+import { collectionView, type CollectionView } from "./collection.ts";
 export type TraceColumn = {
   relationshipType: string;
   targetType: string;
@@ -23,7 +24,7 @@ export type ChainView = {
   search?: string;
   steps: { type: string; relationshipType: string; direction: "incoming" | "outgoing" }[];
 };
-export type ViewDefinition = FamilyView | ChainView;
+export type ViewDefinition = FamilyView | ChainView | CollectionView;
 export type InitialView = { name: string; definition: ViewDefinition };
 export type SavedView = { id: string; name: string; version: number; definition: ViewDefinition };
 
@@ -108,6 +109,7 @@ function chain(value: Record<string, unknown>): ChainView {
 /** Presentation scopes are bounded current-data recipes, never snapshots or engineering objects. */
 export function viewDefinition(value: unknown): ViewDefinition {
   ensure(json(value), "validation", "Saved views need JSON-safe data");
+  if (record(value) && value.kind === "collection") return collectionView(value);
   keys(value, [
     "kind",
     "rootId",
@@ -120,7 +122,7 @@ export function viewDefinition(value: unknown): ViewDefinition {
     "steps",
   ]);
   if (value.kind === "family") return family(value);
-  ensure(value.kind === "chain", "validation", "Choose a family or chain view");
+  ensure(value.kind === "chain", "validation", "Choose a family, chain or collection view");
   return chain(value);
 }
 

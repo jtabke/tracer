@@ -10,6 +10,8 @@ type TextRecord = {
   localGeneration?: number;
 };
 export type TextDraft = Partial<Record<TextField, string>> & {
+  expectedId?: string;
+  schemaVersion?: number;
   expectedVersion?: number;
   expectedLocal?: number;
 };

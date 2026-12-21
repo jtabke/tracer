@@ -13,12 +13,17 @@ type DraftBase = {
   id: string;
   schemaVersion: number;
   error?: string;
+  changes: Record<string, string>;
   expanded?: boolean;
   fullDetails?: boolean;
 };
-type EntityValues = { key: string; title: string; statement: string };
+type EntityValues = { key: string; type: string };
 export type RootDraft = DraftBase &
-  EntityValues & { kind: "root"; origin: "row" | "toolbar"; type: string };
+  EntityValues & {
+    kind: "root";
+    origin: "row" | "toolbar";
+    byType?: Map<string, { key: string; changes: Record<string, string> }>;
+  };
 export type ArtifactDraft = DraftBase &
   EntityValues &
   MatrixCell & { kind: "artifact"; version: number; fields: Fields; quickTitle?: boolean };
@@ -33,14 +38,12 @@ type RelationshipValues = DraftBase &
     targetKey: string;
     targetId?: string | null;
     targetVersion?: number | null;
-    scope: string;
+    linkChanges: Record<string, string>;
     query: string;
     fields: Fields;
     create?: boolean;
     newId?: string;
     key?: string;
-    title?: string;
-    statement?: string;
   };
 export type RelationshipDraft = RelationshipValues &
   ({ mode: "replace"; version: number } | { mode: "add"; version?: undefined });
@@ -80,7 +83,7 @@ export type MatrixActions = {
     mode?: "replace" | "add" | "artifact",
     seed?: string | null,
   ): void;
-  save(form: HTMLFormElement): Promise<void>;
+  save(form: HTMLFormElement, preview?: boolean): Promise<void>;
   cancel(): void;
 };
 
@@ -96,5 +99,6 @@ export type MatrixEditorContext = MatrixContext & {
   };
   head: number;
   native: { mutations: Pick<MutationController, "snapshot"> } | null;
+  properties: import("./property-edits.ts").PropertyEditor;
   commit: EditingContext["commit"];
 };

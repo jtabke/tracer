@@ -52,6 +52,8 @@ export type ChangesetInput = {
   expectedSchemaVersion: number;
   /** Optional exact native head captured by a reviewed proposal. */
   expectedProjectRevision?: number;
+  /** Optional independent evidence clock from the same reviewed snapshot. */
+  expectedEvidenceRevision?: number;
   operations: Operation[];
 };
 export type { Deletion } from "../core/changeset.ts";

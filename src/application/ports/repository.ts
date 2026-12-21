@@ -145,6 +145,12 @@ export interface Transaction {
     at: number | undefined,
     query: { after?: string; type?: string; limit: number },
   ): Promise<Page<StoredByKind["relationship"]>>;
+  collectionPage(
+    type: string,
+    scope: import("../../core/collection.ts").CollectionScope,
+    offset: number,
+    limit: number,
+  ): Promise<Page<StoredByKind["entity"]>>;
   entityPredecessor(id: string, type: string): Promise<string | undefined>;
   query(kind: "entity" | "relationship", query: ObjectQuery): Promise<Page<Stored>>;
   workingSet(query: ObjectQuery): Promise<{

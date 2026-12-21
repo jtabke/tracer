@@ -5,6 +5,9 @@ import type { EditingContext, EditingRecord } from "./editing-context.ts";
 import { typeName, titleCase } from "./presentation.ts";
 import type { WorkspaceRelationship, WorkspaceRevision } from "./workspace-snapshot.ts";
 
+function previewButton(native: boolean) {
+  return native ? '<button data-action="preview-edit">Preview change</button>' : "";
+}
 type ReachableTrace = {
   entries: { key: string; keys: string[]; links: string[] }[];
   truncated: boolean;
@@ -95,7 +98,7 @@ export function renderInspector(context: InspectorRenderContext): string {
   }
   function inlineFieldEditor(field: TextField, record: EditingRecord, value: unknown) {
     const draft = state.drafts.get(record.key) ?? {};
-    return `<div class="inline-edit"><label class="inline-edit-label" for="inline-value">${field === "acceptance" ? "Acceptance criterion" : titleCase(field)}</label><textarea id="inline-value">${e(draft[field] ?? value)}</textarea><p class="inspector-draft-status" data-inspector-draft-status role="status"></p><div><button data-apply-field="${field}">${native ? "Save" : "Apply locally"}</button><button data-action="cancel-inline">Cancel</button></div><p class="inspector-edit-help">⌘ / Ctrl + Enter to save · Esc to cancel</p></div>`;
+    return `<div class="inline-edit"><label class="inline-edit-label" for="inline-value">${field === "acceptance" ? "Acceptance criterion" : titleCase(field)}</label><textarea id="inline-value">${e(draft[field] ?? value)}</textarea><p class="inspector-draft-status" data-inspector-draft-status role="status"></p><div><button data-apply-field="${field}">${native ? "Save" : "Apply locally"}</button>${previewButton(native)}<button data-action="cancel-inline">Cancel</button></div><p class="inspector-edit-help">⌘ / Ctrl + Enter to save · Esc to cancel</p></div>`;
   }
   function fieldContent(field: TextField, record: EditingRecord) {
     const value =
@@ -145,7 +148,7 @@ export function renderInspector(context: InspectorRenderContext): string {
       const label = (field: TextField) =>
         field === "acceptance" ? "Acceptance criterion" : titleCase(field);
       return state.editing
-        ? `<h2 id="artifact-heading" tabindex="-1">Edit ${e(record.key)}</h2><div class="editor-fields">${names.map((field) => `<label>${label(field)}${field === "title" ? `<input id="draft-title" value="${e(draft.title)}">` : `<textarea id="draft-${field}">${e(draft[field] ?? record.fields[field] ?? "")}</textarea>`}</label>`).join("")}<p class="inspector-draft-status" data-inspector-draft-status role="status"></p><div class="edit-actions"><button data-action="apply-edit">${native ? "Save" : "Apply locally"}</button><button data-action="cancel-edit">Cancel</button></div><p class="inspector-edit-help">⌘ / Ctrl + Enter to save · Esc to cancel</p><p class="draft-note">${native ? "Changes stay in this tab until saved" : "This tab only · no database save"}</p></div>`
+        ? `<h2 id="artifact-heading" tabindex="-1">Edit ${e(record.key)}</h2><div class="editor-fields">${names.map((field) => `<label>${label(field)}${field === "title" ? `<input id="draft-title" value="${e(draft.title)}">` : `<textarea id="draft-${field}">${e(draft[field] ?? record.fields[field] ?? "")}</textarea>`}</label>`).join("")}<p class="inspector-draft-status" data-inspector-draft-status role="status"></p><div class="edit-actions"><button data-action="apply-edit">${native ? "Save" : "Apply locally"}</button>${previewButton(native)}<button data-action="cancel-edit">Cancel</button></div><p class="inspector-edit-help">⌘ / Ctrl + Enter to save · Esc to cancel</p><p class="draft-note">${native ? "Changes stay in this tab until saved" : "This tab only · no database save"}</p></div>`
         : `<h2 id="artifact-heading" tabindex="-1">${e(record.title)}</h2>${fieldContent("statement", record)}${supportsTextField(record, "acceptance") || record.fields.acceptance !== undefined ? `<div class="section-label">Acceptance criterion</div>${fieldContent("acceptance", record)}` : ""}`;
     }
     function renderRelationships() {

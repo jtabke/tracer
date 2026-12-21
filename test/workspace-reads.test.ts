@@ -9,11 +9,171 @@ import type { ViewRequest, readView } from "../ui/workbench/native-client.ts";
 import { createWorkspaceReader } from "../ui/workbench/workspace-reader.ts";
 import { groupedTraceRows, traceIndex } from "../ui/workbench/trace-table.ts";
 
+test("typed collection paging sorts before limiting, breaks ties by ID and rejects old revisions", async (t) => {
+  const db = new SQLiteRepository(":memory:");
+  t.after(() => db.close());
+  const service = new Tracer(db);
+  const actor = { actor: "table" };
+  await service.setSchema(
+    {
+      entityTypes: {
+        note: {
+          fields: {
+            score: { type: "number" },
+            checked: { type: "boolean" },
+            name: { type: "string" },
+          },
+        },
+      },
+      relationshipTypes: {},
+    },
+    0,
+    actor,
+  );
+  for (let start = 0; start < 1002; start += 501)
+    await service.applyChangeset(
+      {
+        expectedSchemaVersion: 1,
+        operations: Array.from({ length: 501 }, (_, i) => ({
+          op: "entity.create",
+          id: `00000000-0000-4000-8000-${(start + i).toString().padStart(12, "0")}`,
+          input: {
+            type: "note",
+            key: `N-${1002 - start - i}`,
+            fields: { score: start + i, checked: i % 2 === 0, name: "a%b" },
+          },
+        })),
+      },
+      actor,
+    );
+  const revision = await service.workspaceClock();
+  const input = { kind: "entity", type: "note", revision } as const;
+  const collection = { sort: { field: "score", direction: "desc" } } as const;
+  const ordered = await service.workspacePage({ ...input, collection: {} });
+  assert.deepEqual(
+    ordered.entities.slice(0, 12).map((item) => item.key),
+    Array.from({ length: 12 }, (_, i) => "N-" + (i + 1)),
+  );
+  const remaining = await service.workspacePage({
+    ...input,
+    collection: {},
+    after: ordered.nextAfter,
+  });
+  assert.deepEqual(
+    remaining.entities.map((item) => item.key),
+    ["N-1001", "N-1002"],
+  );
+  const first = await service.workspacePage({ ...input, collection });
+  assert.equal(first.entities[0].fields.score, 1001);
+  assert.equal(first.entities.length, 1000);
+  const last = await service.workspacePage({ ...input, collection, after: first.nextAfter });
+  assert.deepEqual(
+    last.entities.map((x) => x.fields.score),
+    [1, 0],
+  );
+  const filtered = await service.workspacePage({
+    ...input,
+    collection: {
+      filter: { field: "score", operator: "min", value: 1000 },
+      sort: { field: "checked", direction: "asc" },
+    },
+  });
+  assert.deepEqual(
+    filtered.entities.map((x) => x.fields.score),
+    [1000, 1001],
+  );
+  const ties = await service.workspacePage({
+    ...input,
+    collection: {
+      filter: { field: "checked", operator: "equals", value: false },
+      sort: { field: "name", direction: "desc" },
+    },
+  });
+  assert.deepEqual(
+    ties.entities.slice(0, 2).map((x) => x.id),
+    ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000003"],
+  );
+  await assert.rejects(
+    service.workspacePage({ ...input, collection, after: "-1" }),
+    /continuation/,
+  );
+  await service.createEntity({ type: "note", fields: {} }, 1, actor);
+  await assert.rejects(
+    service.workspacePage({ ...input, collection, after: first.nextAfter }),
+    /Project changed/,
+  );
+});
 const origin = { actor: "scope test" },
   schema = {
     entityTypes: { item: { fields: {} } },
     relationshipTypes: { connects: { fields: {} } },
   };
+test("directional lookups page parallel links separately, preserve empty rows and reject stale heads", async (t) => {
+  const db = new SQLiteRepository(":memory:");
+  t.after(() => db.close());
+  const tracer = new Tracer(db);
+  await tracer.setSchema(schema, 0, origin);
+  const create = (key: string) => tracer.createEntity({ key, type: "item", fields: {} }, 1, origin);
+  const source = await create("S"),
+    target = await create("T");
+  const ids = [];
+  for (let i = 0; i < 6; i++) {
+    const link = await tracer.createRelationship(
+      { type: "connects", source: source.id, target: target.id, fields: {} },
+      1,
+      origin,
+    );
+    ids.push(link.id);
+  }
+  const query = {
+    revision: await tracer.workspaceClock(),
+    targets: [source.id, target.id],
+    type: "connects",
+  };
+  const outgoing = { revision: query.revision, type: query.type, sources: [source.id, target.id] };
+  const [start, none] = await tracer.workspaceOutgoing(outgoing);
+  assert.deepEqual(none.entries, []);
+  assert.ok(start.nextAfter);
+  const [next] = await tracer.workspaceOutgoing({
+    ...outgoing,
+    sources: [source.id],
+    after: start.nextAfter,
+  });
+  const results = [...start.entries, ...next.entries];
+  assert.deepEqual(new Set(results.map((e) => e.link.id)), new Set(ids));
+  assert.ok(results.every((e) => e.target.id === target.id && e.link.source === source.id));
+  const [empty, first] = await tracer.workspaceIncoming(query);
+  assert.deepEqual(empty.entries, []);
+  assert.equal(first.entries.length, 5);
+  assert.ok(first.nextAfter);
+  const [rest] = await tracer.workspaceIncoming({
+    ...query,
+    targets: [target.id],
+    after: first.nextAfter,
+  });
+  const entries = [...first.entries, ...rest.entries];
+  assert.equal(entries.length, 6);
+  assert.deepEqual(new Set(entries.map((e) => e.link.id)), new Set(ids));
+  assert.ok(entries.every((e) => e.source.id === source.id && e.link.target === target.id));
+  await assert.rejects(
+    tracer.workspaceIncoming({ ...query, after: first.nextAfter }),
+    /one target/,
+  );
+  await assert.rejects(
+    tracer.workspaceIncoming({
+      ...query,
+      targets: Array.from({ length: 52 }, (_, i) => String(i)),
+    }),
+    /distinct targets/,
+  );
+  await assert.rejects(
+    tracer.workspaceIncoming({ ...query, type: "unknown" }),
+    /Unknown connection/,
+  );
+  await create("NEW");
+  await assert.rejects(tracer.workspaceIncoming(query), /Project changed/);
+  await assert.rejects(tracer.workspaceOutgoing(outgoing), /Project changed/);
+});
 test("history, connections and retained selection follow ID through rename, key reuse and removal", async (t) => {
   const repo = new SQLiteRepository(":memory:");
   t.after(() => repo.close());

@@ -9,7 +9,7 @@ import type { ChangesetResult, Operation } from "./commands.ts";
 import type { Repository, Transaction } from "./ports/repository.ts";
 import { changesetCommandId } from "./changeset-command.ts";
 import { projectSchema } from "./native-query-support.ts";
-import { expectProjectRevision, expectEvidenceRevision } from "./version-guard.ts";
+import { expectReviewedState } from "./version-guard.ts";
 import { prepareReceipt, captureReceipt } from "./receipt-capture.ts";
 import type { ApplicationOperation } from "../core/evaluation-command.ts";
 
@@ -73,10 +73,7 @@ export class EvaluationExecutor {
         return previous.result;
       }
       const schema = await projectSchema(tx, input.expectedSchemaVersion);
-      if (input.expectedProjectRevision !== undefined)
-        expectProjectRevision(await tx.headRevision(), input.expectedProjectRevision);
-      if (input.expectedEvidenceRevision !== undefined)
-        expectEvidenceRevision(await tx.impactEvidenceRevision(), input.expectedEvidenceRevision);
+      await expectReviewedState(tx, input);
       const proposal = await compose(tx, input);
       ensure(
         Array.isArray(proposal.operations) &&

@@ -74,7 +74,9 @@ export function createMatrixRecipes(options: Options) {
     const form = event.currentTarget as HTMLFormElement;
     const { state, schemaVersion } = options.current();
     const name = String(new FormData(form).get("name") ?? "");
-    const prior = native.savedViews.find((view) => view.name === name);
+    const prior = native.savedViews.find(
+      (view) => view.name === name && view.definition.kind === "chain",
+    );
     const result = await native.mutations.run("/api/saved-views", {
       ...(prior ? { id: prior.id } : {}),
       name,

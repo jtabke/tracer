@@ -4,6 +4,7 @@ import type { SchemaObject } from "../core/model.ts";
 import { viewDefinition } from "../core/presentation.ts";
 import type { SavedView, ViewDefinition, InitialView } from "../core/presentation.ts";
 import type { Repository, Transaction } from "./ports/repository.ts";
+import { validateCollection } from "../core/collection.ts";
 import { validateChainSteps } from "./chain.ts";
 
 export type ViewSave = {
@@ -15,6 +16,7 @@ export type ViewSave = {
 };
 
 async function validateScope(tx: Transaction, schema: SchemaObject, definition: ViewDefinition) {
+  if (definition.kind === "collection") return validateCollection(schema, definition);
   if (definition.kind === "chain") {
     validateChainSteps(schema, definition.type, definition.steps);
     return;

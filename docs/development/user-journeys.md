@@ -231,6 +231,47 @@ Sources: [FDA QMSR training](https://www.fda.gov/media/189041/download), [NASA i
 
 Compare alternatives on the same task, then select one complete slice with failure states and exclusions. Check formal/lightweight contexts before fixing layout. Record participants/context, sanitized artifacts, observations, assistance/errors, interpretation and questions against stable need/story IDs. Representative task observations remain outstanding; current implementation and selected interactions are recorded separately in [checkpoint](../checkpoint.md) and [UX planning](ux-plan.md).
 
+## Comparative walkthrough
+
+Use the same work with the person's normal method and current Tracer before testing [Atlas alternatives](ux-plan.md#authoring-comparison). Start with a frequent author and a different reader. Ask for a recent sanitized example and let the author show how they did it, including spreadsheets, conversations and side notes. Where unavailable, use the exercises below and label them synthetic. Never modify a live project. Give participants only the goal and starting material, not the checks.
+
+### Starting material and facilitator checks
+
+- **Aster (formal, fictional).** Use a disposable instance of the [medical example](../../examples/medical-device-example.ts), not the default demo. PRS-02 v1 specifies 15–35 °C; v2 specifies 10–40 °C. SYS-01 and SYS-02 are siblings sharing CMP-01. SYS-02 still allocates error at 15–35 °C. RUN-01 captured PRS-02 v1, not v2. Supply a separate proposal for 5–45 °C; this is neither recorded version. Keep the ±3 mmHg limit. These are statement ranges, not proof of actual test conditions or performance. Do not reveal this answer key in the prompt.
+- **Tracer (software).** Use a disposable verified backup if authorized and available. Otherwise use the public [development conventions](development-model.md) and a scratch project: “Keep the selected record after its key changes.” Supply [navigation code](../../ui/workbench/workspace-navigation.ts) and the [rename/key-reuse test](../../test/workspace-reads.test.ts). Ask who owns the behavior, what the test checks and what still needs a browser check. An allocation, a source file, a test definition and an executed result are different answers. Do not infer private register status.
+- **Research (lightweight).** Use the [offline example's](../../examples/research-receipt.ts) vocabulary, not its transient database. Supply two notes: C-1 “Positive association under analysis A”, C-2 “No conclusion under analysis B”, and one shared artifact A-1 “Dataset extract”. Preserve conclusion.text, artifact.description and conclusion → generated_from → artifact. These notes are illustrative, not research findings. Do not add title, requirement status or verification stages to make an editor work.
+
+### Task cards
+
+Run 1–5 first on the notes or a small real collection; repeat at normal volume (e.g. 30 rows). Run 4 and 6–8 on Aster. Use Tracer for the gap and independent handoff. Stop at a blocker and record any workaround separately. A paper proposal beside the current product is a workaround, not native preview.
+
+| Goal to give the participant                                                                                  | What the facilitator checks                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Capture these notes in your project. Keep the originals identifiable.                                      | ND-01: compare keys, fields, values and count; separate setup from repeat entry.                                                                                                            |
+| 2. Qualify both conclusions as preliminary. Correct one without losing the other.                             | ND-02: inspect saved values after reopening; record repeated forms, retyping and unintended writes.                                                                                         |
+| 3. Both analyses used the same extract. Make that clear and find them together again.                         | ND-03: one artifact, two directed links, no duplicate target; distinguish saved organization from session state.                                                                            |
+| 4. Explain what the siblings share and what each contributes. Resume the interrupted edit.                    | ND-03/R-01: check exact identity, rationale, position, outstanding text and whether anything was saved.                                                                                     |
+| 5. Which claim still lacks support? Find existing work before creating anything.                              | ND-04: omit one mapping in a scratch copy; distinguish missing mapping from missing implementation or execution.                                                                            |
+| 6. Consider widening the operating range to 5–45 °C. What would you investigate? Leave the project unchanged. | SC-01/Q-01: distinguish all three ranges and shared contributions. Compare head, records and evidence before/after. Repeat the motor anchor without inventing values or relaxing move time. |
+| 7. Can we rely on the previous result? Explain the basis and what is unknown.                                 | SC-03: name captured input, current difference, proposed difference and next check; preserve the original outcome.                                                                          |
+| 8. Hand this to someone who was absent. Ask them to resume without your explanation.                          | R-01: reader reconstructs intent, accepted versus proposed state, evidence limits and next action. Record what needed an external note.                                                     |
+
+### Everyday editing and interruption checks
+
+Extend tasks 2, 4 and 8 with these goals. Use the same volume and equivalent records in the participant’s normal tool and Tracer. Let the participant choose how to pause; do not suggest shortcuts or file controls on the first attempt.
+
+- **Author:** “Correct these consecutive entries. Leave the middle one alone. While editing the last one, check its source and recent history, then continue where you stopped.” Check changes by ID and version, including no write to the skipped row. Record how often the author had to find the record, property or text position again.
+- **Author:** “Prepare the three related revisions but don’t commit them. Finish the session and continue in a new tab. Change one proposed value.” Check that no proposal was mistaken for a save, that only the requested properties travel, and that the author can explain what happens to the original copy. Use synthetic material for any files and remove them after the session.
+- **Independent reader:** “What is being proposed? Which results do you need to check? Show what you would do if the project moved on.” Use a disposable second copy, advance one record after the pause and watch for unintended application, mistaken assumptions about freshness, and attempts to retry an uncertain write. Ask what information was missing.
+
+These are facilitator prompts, not observed outcomes. Keep automated browser passes separate from each participant’s unassisted attempt.
+
+### Recording and decision
+
+Use equivalent data variants and alternate method order to reduce learning effects. Start timing at handoff, stop at an independently checked result or blocker. Record one local row per attempt: participant role, context, artifact source, task ID, method/build, setup and task time, assistance, errors, context rebuilds, observed workaround, final saved state and the person's explanation. Keep first attempts separate from coached retries. Do not time a static mock as functioning software.
+
+Treat silent loss, unintended commitment or false confidence as blockers regardless of speed. Compare unassisted completion and correctness first, then effort and transitions on comparable attempts. If the current method works as well, keep it. If difficulty lies in deciding meaning rather than manipulating the UI, revisit the model or guidance. Record observations separately from explanations and proposed changes; do not generalize from one context.
+
 ## Vision scenarios and remaining proof
 
 **VI-1 candidates, not observed users or approved features.** These retain the breadth of the original vision alongside the detailed ND/SC journeys above.

@@ -10,6 +10,7 @@ export type WorkspaceData = ReturnType<typeof projectWorkspace> & {
   partial?: boolean;
   projectWide?: boolean;
   historyMore?: boolean;
+  tablePage?: { ids: string[]; nextAfter?: string };
   feed?: ReturnType<typeof import("./workspace-history.ts").nativeFeed>;
 };
 type AdoptionReason = "saved" | "refreshed" | "pending-inspected" | "editor-inspected";

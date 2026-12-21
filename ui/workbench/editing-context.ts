@@ -35,5 +35,7 @@ export type EditingContext = {
     operations: Operation[],
     errorElement?: HTMLElement | null,
     schemaVersion?: number,
+    basis?: { expectedProjectRevision: number; expectedEvidenceRevision: number },
+    focusAfter?: string,
   ): Promise<ChangesetResult | null>;
 };

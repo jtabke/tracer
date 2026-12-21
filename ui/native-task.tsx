@@ -327,6 +327,16 @@ function ModelPage({
   return target ? createPortal(page, target) : page;
 }
 
+function focusOpeningPage(selector: string, heading?: string) {
+  const frame = requestAnimationFrame(() => {
+    const page = document.querySelector<HTMLElement>(selector);
+    // A retained field may have received focus between page attachment and this frame.
+    if (!page || page.contains(document.activeElement)) return;
+    const target = heading ? page.querySelector<HTMLElement>(heading) : page;
+    target?.focus();
+  });
+  return () => cancelAnimationFrame(frame);
+}
 function syncTaskSurface(
   dialog: HTMLDialogElement | null,
   task: NativeTask | null,
@@ -339,14 +349,10 @@ function syncTaskSurface(
       : task,
   );
   if ((task === "verification" || task === "assessments") && verificationPage) {
-    requestAnimationFrame(() =>
-      document.querySelector<HTMLElement>(".verification-page:not([hidden])")?.focus(),
-    );
+    return focusOpeningPage(".verification-page:not([hidden])");
   }
   if (task === "schema") {
-    requestAnimationFrame(() =>
-      document.querySelector<HTMLElement>(".model-page:not([hidden]) h2")?.focus(),
-    );
+    return focusOpeningPage(".model-page:not([hidden])", "h2");
   }
 }
 
@@ -581,7 +587,7 @@ function useNativeTaskState(
   const handoffs = useConfigurationHandoff(onTask);
   useEffect(() => {
     if (task) setVisited((current) => (current.includes(task) ? current : [...current, task]));
-    syncTaskSurface(dialog.current, task, verificationPage);
+    return syncTaskSurface(dialog.current, task, verificationPage);
   }, [task, verificationPage]);
   const adoptEntity = useEffectEvent(() => {
     const next = chooseFocusedEntity(entity, focused?.id, dirty || referenceDirty);

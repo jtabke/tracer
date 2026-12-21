@@ -6,7 +6,7 @@ See [needs](user-needs.md) for goals/evidence, [journeys](user-journeys.md) for 
 
 ## Shared workspace
 
-The selected direction is the medical-device map experience shared across all examples (UR-55). Projects use one interaction system rather than separate domain-specific applications. The default Graph / Matrix / History application lives in `ui/workbench/`; the earlier `ui/map/` experience remains a retained Development map task. The [review launcher](../../test/workbench/README.md) uses the same production workbench sources.
+The selected direction is the medical-device map experience shared across all examples (UR-55). Projects use one interaction system rather than separate domain-specific applications. The default Graph / Table / Matrix / History application lives in `ui/workbench/`; the earlier `ui/map/` experience remains a retained Development map task. The [review launcher](../../test/workbench/README.md) uses the same production workbench sources.
 
 The workbench combines the Atlas layout and inspector, organized Precision dependency paths and compact temporal navigation. Its shell is dark, restrained and information-led. Light/Dark/System appearance preferences remain future work.
 
@@ -14,7 +14,7 @@ The workbench combines the Atlas layout and inspector, organized Precision depen
 
 Use **record** for the general object in new navigation and creation surfaces, supplemented by project-defined types. The contextual captured-result screen is **Evidence review**; controlled **Change assessments** explicitly own scope, candidate judgments and follow-up actions. This supersedes the earlier flat grouped-menu direction in the [bounded readiness plan](archive.md), not its historical evidence. Verification now has a separately selected workspace-page slice below. The Change assessments page is now separately selected below; further contextual handoffs and representative-human wrong-turn/discoverability evaluation remain separate work. No lifecycle or evidence semantics change in the navigation slice.
 
-Graph, Matrix and History are perspectives on the same engineering state. Workspace navigation identifies the perspective; local controls configure that view; selection actions stay beside the selected object or in its inspector.
+Graph, Table, Matrix and History are perspectives on the same engineering state. Workspace navigation identifies the perspective; local controls configure that view; selection actions stay beside the selected object or in its inspector.
 
 ## Design principles
 
@@ -26,6 +26,104 @@ Graph, Matrix and History are perspectives on the same engineering state. Worksp
 - Preserve drafts, selection, revision and spatial context through navigation. Make read-only history and uncertain save outcomes clear.
 - Support keyboard interaction and readable narrow layouts alongside pointer use.
 - Modal dialogs keep an accessible close control at the upper right, visible while their body scrolls, and support outside-click and Escape dismissal. Retained task drafts survive dismissal; transient authoring dialogs confirm before discarding edited input. Pending workspace saves block dismissal through the same guard. These modal conventions do not turn sustained workspace pages into dismissible overlays.
+
+## Record collection authoring
+
+**Workspace consolidation:** Keep the Atlas project destinations and four existing perspectives. Add saved collections as direct workspace destinations and show record types alongside them in Table. Keep the same choices in the phone drawer. Compact rows are the scanning default; wrapped text, the full cell editor and exact connection inspection support reading. These are production interaction choices, not evidence of user preference. Proposed topology and a separate pinnable supporting pane remain design studies, not recorded engineering state.
+
+**Selected first increment:** Table is a perspective in the shared native workspace. Begin with the selected type, one native record per row, project fields as columns, optional column hiding and a text filter. Direct cell editing and consecutive entry use individual guarded saves. Keep the identifier and column headings visible when scrolling. Return to the same pending edit after inspecting another perspective. Do not turn a repeated path appearance into a second editable record.
+
+**Reusable collections:** use the shared project saved-view owner. A named collection restores a type, ordered visible properties, incoming/outgoing lookups, a typed field filter, sort and quick filter. Distinguish project-wide comparisons from text filtering in a loaded batch. Keep applying settings separate from persisting a recipe. A name identifies a current-data presentation, not a frozen scope, verification result or approval. The active collection can be reopened from browser recovery without persisting pending work.
+
+**Grouped property changes:** keep direct single-cell saves as the default. Use Select cells or paste onto a focused property to enter a separate pending state. Lock the displayed collection and visible property order during selection; never treat identifiers or connections as property cells. Distinguish selection from pending differences and require a before/after review before atomic application. Compare repeated saves against paste and fill-down on the same existing records, including an intentionally malformed value and a concurrent update. Check whether authors know what is still pending, what was recorded, and how to abandon work safely.
+
+**Connection columns:** offer one schema-compatible type in each direction under Columns. Preset Parents for incoming `decomposes_into`; do not assume other links imply hierarchy. Show one endpoint button per exact connection, including parallel connections, and keep unlinked rows. Open details without changing the editing subject. During a property edit keep connection inspection read-only. Otherwise let the author find or create the opposite endpoint with the row and direction fixed. Show the exact link before editing its properties. Keep reference qualification separate. The comparison below tests whether that context helps; it does not establish that Table is faster or that Matrix can be retired.
+
+### Cross-perspective property editing
+
+For a native record, each perspective can inspect the recorded state while one editor holds the pending edit. Offer a return to that editor beside the selected record instead of inviting a competing draft. Preserve independent edits to other records. Use the same save, preview and cancel vocabulary for Table properties, Matrix record cells and inspector text fields. Use a single-property comparison or grouped review according to the actual differences, not the surface. Keep actions specific to paths, relationships, bulk operations and controlled decisions separate. A draft must never appear to be the recorded value on another surface.
+
+### Everyday editing and interruption
+
+Keep the Table’s current task prominent. Replace collection configuration controls with draft actions while editing, support saving down a displayed property without reopening the editor, and skip unchanged values. A pending indicator on Table should help the author resume the same field and text selection after investigating another perspective. Do not take focus back to the tab when the draft has focus.
+
+Offer explicit [property draft files](../guides/workspace-guide.md#pause-and-resume-a-property-draft), separate from saved collections, command recovery and engineering history. Make the plain-text disclosure clear, require a fresh review and refuse changed project versions. Test whether these controls reduce interruptions without making the distinction between a draft and a commit harder to see using the [interruption checks](user-journeys.md#everyday-editing-and-interruption-checks).
+
+## Authoring comparison
+
+**Alternatives for a walkthrough, not a change to selected navigation.** Compare with today's Atlas workspace using [the same materials](user-journeys.md#comparative-walkthrough). Separate field compatibility from layout: both concepts use the same schema, exact identities, per-record save and recovery behavior. Neither assumes grouped commits, new sidebar destinations or a new project model.
+
+**A — Edit a collection.** Try a Table perspective in the existing shell. Prioritize repeated edits and comparison down a column. The selected row is the active subject; checking rows is a separate action. A reference opens context without replacing the working collection.
+
+```text
+Research / Conclusions            Table · Graph · Matrix · History
+ID     Text                                      Generated from
+C-1    Positive association under analysis A     A-1
+C-2   [No conclusion under analysis B        ]    A-1
+       Save row   Cancel                         Unsaved · C-2
++ Add conclusion
+```
+
+**B — Edit within a trace.** Keep Matrix as the entry point. Expand one record in place with its declared fields. Keep shared contributions visible. Provide a next-record action without reopening a picker. Do not duplicate a record because it appears on two paths.
+
+```text
+Research / Conclusions                    Graph · Matrix · History
+Conclusion                           Generated from
+C-1   Positive association …      ─┐
+C-2   No conclusion …             ─┴─ A-1  Dataset extract
+      Text   [No conclusion under analysis B             ]
+      Save and next   Cancel              Unsaved · C-2
+```
+
+Ask the author to qualify both conclusions and identify the shared extract. Interrupt the second edit to inspect A-1 and return. Repeat with one unrelated record with no link: it must remain discoverable. At 680px and keyboard-only keep identity, save state and active field visible; return focus to the initiating cell. Show a field error beside its value, retain input on conflict, and replace Save with recovery on unknown outcome. Historical data stays read-only.
+
+**Decision:** prefer B if schema-aware editing and next-record navigation resolve the problem. Test A further if authors still retype, lose their place or leave Tracer to compare a column. Reject either if users confuse a repeated appearance with a second object, lose edits or misidentify what was saved. If both struggle with many changes, compare grouped review separately rather than changing layout and commitment together.
+
+### Collection editing: compare three layouts on the same work
+
+**Candidate comparison, not a change to shipped navigation.** Use the [Aster records](../../examples/medical-device-example.ts) under PRS-02. Give this prompt without identifying the shared record: “Assign Calibration to the component requirement used by both subsystems. Check each parent statement before saving. Then assign Firmware to the temperature compensation requirement.” These owner assignments are fictional exercise values. Repeat with the research notes above to check vocabulary.
+
+| Layout                | Interaction to compare                                                                                                               | Where it could fail                                                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| A · Dedicated Table   | One row per component requirement. Edit Owner directly; inspect parents from its name.                                               | The author has to open records to discover which one is shared.                                                              |
+| B · Expanded Matrix   | Keep subsystem → component paths visible. Edit Owner alongside the component. Highlight every occurrence of the same record.         | The author may mistake two appearances for two assignments. An owner belongs to the record, not the path.                    |
+| C · Configurable grid | Keep one component per row. Put its incoming parent links alongside Owner. Hide links or add Statement without changing the row set. | Wide cells and manual column setup may cost more than opening an inspector. A path-specific question still needs the Matrix. |
+
+For this task, **trial C with a preset, not a blank grid designer**. Opening a parent should return to the same cell and unsaved value. Hiding a column must never commit or discard its draft. Label the distinction between a record field and an individual connection. For the reverse task, ask what each subsystem contributes and which connection needs a new explanation. Compare with B; the relevant unit of work is now a link. Keep a path representation when sequence or contribution matters.
+
+Use the [walkthrough protocol](user-journeys.md#recording-and-decision). Counterbalance layout order and use equivalent unseen data for repeat trials. Keep the save policy constant. Check two distinct record changes, both parents identified, no accidental link edits and no duplicate update. Include an unlinked component in an all-components collection; it should remain listed even though the PRS-02 trace cannot reach it. Prefer A if link columns add setup without preventing lookups; prefer B if path context dominates and authors reliably recognize repeated records. Only choose C if it preserves correct attribution while reducing repeated lookups or context reconstruction. No participant preference has been established.
+
+### Single-property proposal preview
+
+Start from an unsaved Table property. Show the recorded version and proposed value side by side where width allows, then separate direct recorded connections from declared evidence inputs. Keep path orientation and exact relationship identity visible. Offer an optional two-step investigation with a type and direction per step. Count paths separately from distinct endpoints, mark shared destinations and show where traversal stopped. Explain how captured inputs compare with the recorded state, not an imagined execution against the proposed value. Mark partial populations, field scope exclusions, supersession and unavailable reads. Permit an explicit return, discard or guarded save. Do not update neighboring records or create engineering judgments as a side effect.
+
+For a declared native property, place captured, current and proposed values together inside the result. Compare current and proposed values independently with capture. Ask whether the result covers the proposal, rather than assigning a pass/fail state. When the proposal restores a captured value, surface other differing declared properties and keep the recorded comparison visible.
+
+Use the [comparative walkthrough](user-journeys.md#comparative-walkthrough) to test whether readers can distinguish these states unaided. This increment does not simulate changed topology or establish that a result is applicable.
+
+### Review a group of related edits
+
+Use one review for a rectangular Table proposal or a property preview extended to connected records. Keep the original draft separate from review-only additions. Show all before/after differences, exact connections between included records, other direct neighbors and shared results. Let the author extend the proposal through a neighbor without changing the Table’s type or losing the initial draft. Distinguish a receipt that names multiple included inputs from proof that those edits affect its outcome.
+
+For the Aster walkthrough, ask the author to revise PRS-02, SYS-02 and CMP-01 together. Check whether they identify the untouched branch, the inputs shared by RUN-01 and what will be saved. Ask them to remove an addition, retain the original draft and explain why a newer evidence revision requires review. This review is not an approval or a formal change assessment.
+
+### Change comprehension exercise
+
+Use this paper prompt only after the participant's first unaided attempt. Compare with the current saved-change investigation. Ask the reader to distinguish the proposal, the recorded constraint, the result and the next decision.
+
+```text
+PRS-02 · Pressure accuracy                        Proposal · not saved
+Recorded 10–40 °C      Proposed 5–45 °C          ±3 mmHg unchanged
+
+What needs checking?
+SYS-02 allocates error at 15–35 °C. Inspect the allocation.
+RUN-01 used PRS-02 v1, not the current v2. Inspect captured inputs.
+Performance across the proposed range is not established here.
+
+View recorded paths        Compare inputs        Discard proposal
+```
+
+This prompt does not claim automatic numeric interpretation, test conditions or recomputed impact. Ask what the reader would do if the source was unavailable or another link was proposed for removal. If the reader needs to compare competing sets of changes rather than one text difference, that is evidence for investigating projected working state.
 
 ## Discover, modify and assess
 
@@ -65,7 +163,7 @@ On entering a selected-artifact Matrix, initialize rows from that artifact’s t
 
 Cell editing preserves table geometry and scroll. Click selects; Enter/F2 or double-click edits. Typing starts title editing or target search. Escape cancels; Command/Control-Enter submits structured fields. Arrows/Tab navigate cells, and Shift selection copies rectangular TSV text. Bulk mutation and spreadsheet paste remain separate capabilities.
 
-A new artifact starts with its title and a suggested identifier. Schema-required fields appear before commit. Existing links can commit immediately when optional metadata is absent; required scope remains enforced. Creating a target and its relationship is atomic. Missing links in a configured projection are not automatically unmet requirements.
+A new artifact starts with a suggested identifier and one project field: a string title when declared, otherwise a required string, another required field or the first declared field. Additional required fields appear before commit. More fields exposes optional fields. Record fields and relationship properties use separate drafts even when they share a name. Existing links can commit immediately when optional metadata is absent; required scope remains enforced. Creating a target and its relationship is atomic. Missing links in a configured projection are not automatically unmet requirements.
 
 ## Inspector and responsive behavior
 

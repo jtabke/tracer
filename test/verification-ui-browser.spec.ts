@@ -534,7 +534,12 @@ test("verification reuses exact input review, retains its draft and obeys assess
     await page.goto(server.origin);
     const panel = await task(page);
     await panel.getByLabel("Verification case", { exact: true }).selectOption(opening.caseId);
-    await record(panel, "Original design activity", "passed", material.id);
+    // The activity form closes before the refreshed workspace has checked its head.
+    // Change the input after that read, not midway through it (which locks recovery).
+    await Promise.all([
+      page.waitForResponse((r) => new URL(r.url()).pathname === "/api/workspace-clock" && r.ok()),
+      record(panel, "Original design activity", "passed", material.id),
+    ]);
     await f.tracer.updateEntity(material.id, 1, { fields: { value: 2 } }, 1, actor);
     await panel.getByRole("button", { name: "Refresh verification", exact: true }).click();
     await panel.getByRole("button", { name: "Original design activity", exact: true }).click();

@@ -42,6 +42,18 @@ Start with a useful local engineering foundation. Enterprise requirements-tool p
 
 [Vision scenarios](user-journeys.md#vision-scenarios-and-remaining-proof) make the ambition testable; [validation milestones](development-flow.md#validation-milestones) define the required evidence.
 
+## Product direction: ordinary work first
+
+**Owner-directed investigation, not a validated ranking or a feature commitment.** The test of the vision is whether someone can bring in existing information, develop several related items, explain their contributions, consider a change and communicate a defensible next action. A person who only wants to organize notes should be able to stop after the first two tasks. Precision about identity, history and what is known still applies.
+
+Three tensions determine what to investigate first:
+
+- **Ease versus configuration (UN-001/005, PN-01/02).** A suitable model matters (UR-63), but its author and the person entering the next thirty items may differ. Test whether an existing model lets that person use their own vocabulary without adding fields for the editor. Separate time spent deciding meaning from time spent configuring software.
+- **Working across items versus following links (UN-002/005, PN-03/09).** The owner wants siblings visible together (UR-1/7). That does not establish that a separate table is necessary. Compare repeated edits within one type with cross-type reasoning about a shared contribution. Observe when users need each and what they reconstruct between them.
+- **Considering versus recording a change (UN-003/004, PN-05/07/08).** The motor example asks what might happen before accepting a change. A saved diff answers a different question. Test whether comparing the proposal with existing constraints is enough, or whether the engineer needs to stage multiple dependent edits. Never count a path as assessed impact or an old result as current support.
+
+Prefer the smallest interaction that improves the task without sacrificing these distinctions. A new view, batch editor or formal workflow must earn its place in the [comparative walkthrough](user-journeys.md#comparative-walkthrough). Software checks and fixture exercises are not OB findings.
+
 ## 1. Users, context and scope
 
 Compare documentation-heavy medical-device/aerospace tasks and lighter software work from the outset (UR-13). Rigor depends on team, task and risk. Shared intent, relationships, change consequences and decision evidence are candidate common needs to test, not grounds for industry modes or mandatory approvals.

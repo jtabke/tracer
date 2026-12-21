@@ -68,6 +68,7 @@ Commands:
   coverage set JSON                    {expectations,expectedSchemaVersion}; replaces versioned project policy
   coverage list [QUERY_JSON]           {baselineId?}; policies from current or captured schema
   coverage evaluate QUERY_JSON         {expectationId,baselineId?,expectedProjectRevision?,after?,limit?}; limit 1–100
+  proposal context QUERY_JSON          {id,field,expectedVersion,expectedSchemaVersion,expectedProjectRevision,trace?}
   impact get QUERY_JSON                {baselineId,rootId,direction,relationshipTypes:[],depth?,expectedProjectRevision?,after?,limit?}
   native-pin get ID VERSION             exact native entity and its historical schema; readonly
   native-pin annotations ID VERSION     exact native annotations; never external content

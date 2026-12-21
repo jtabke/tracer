@@ -35,6 +35,225 @@ const test = base.extend<Fixture>({
   },
 });
 
+for (const width of [1440, 390])
+  test(
+    "Proposal preview separates recorded, proposed and captured Aster statements at " +
+      width +
+      "px",
+    async ({ page, app }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const { tracer } = app;
+      const original = await tracer.getEntity(app.entities["PRS-02"].id);
+      const before = await tracer.exportProject();
+      const proposed = String(original.fields.statement).replace("10–40 °C", "5–45 °C");
+      const writes: string[] = [];
+      page.on("request", (r) => {
+        if (r.method() === "POST") writes.push(r.url());
+      });
+      await page.goto(app.origin + "/?view=table");
+      await page.locator("#records-type").selectOption(original.type);
+      const grid = page.getByRole("grid", { name: "Records" });
+      const cell = grid.getByRole("button", { name: /PRS-02 · Statement:/ });
+      await cell.click();
+      const input = grid.getByLabel(/^Statement/);
+      await input.fill(proposed);
+      const preview = page.getByRole("button", { name: "Preview change", exact: true });
+      await preview.click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.locator(".proposal-values section").first()).toContainText("10–40 °C");
+      await expect(dialog.locator(".proposal-values section").last()).toContainText("5–45 °C");
+      await expect(dialog.locator(".proposal-values section").last()).toContainText("±3 mmHg");
+      const allocation = dialog
+        .locator(".proposal-paths details")
+        .filter({ has: page.locator("summary").filter({ hasText: "SYS-02" }) })
+        .first();
+      await allocation.locator("summary").click();
+      await expect(allocation.locator("dl").first()).toContainText("15–35 °C");
+      const trace = dialog.locator(".proposal-trace");
+      for (const step of ["First", "Second"])
+        await trace.getByLabel(step + " relationship").selectOption("decomposes_into");
+      await page.route("**/api/proposal-context*", (route) => route.abort(), { times: 1 });
+      await trace.getByText("Trace paths").click();
+      await expect(trace).toContainText("Paths unavailable");
+      await expect(trace).not.toContainText("No matching");
+      await trace.getByText("Trace paths").click();
+      await expect(trace).toContainText("4 two-step paths to 3 distinct records");
+      for (const via of ["SYS-01", "SYS-02"]) {
+        const path = trace.getByText("PRS-02 → " + via + " → CMP-01 · 2 paths shown", {
+          exact: true,
+        });
+        await path.click();
+        await expect(path.locator("..").locator("strong")).toContainText("CMP-01");
+      }
+      await trace.getByLabel("Second direction").selectOption("incoming");
+      await expect(trace.locator("article")).toHaveCount(0);
+      await trace.getByText("Trace paths").click();
+      await expect(trace).toContainText("returning to a record on this path");
+      const result = dialog
+        .locator(".proposal-evidence details")
+        .filter({ has: page.locator("summary").filter({ hasText: "RUN-01" }) })
+        .first();
+      await result.locator("summary").click();
+      await expect(result.locator("blockquote")).toContainText("15–35 °C");
+      const comparison = result.locator(".proposal-comparison section");
+      await expect(comparison).toHaveCount(3);
+      await expect(comparison.nth(0)).toContainText("Captured · v1");
+      await expect(comparison.nth(1)).toContainText("Current · v2");
+      await expect(comparison.nth(1)).toContainText("10–40 °C");
+      await expect(comparison.nth(2)).toContainText("Proposed · not saved");
+      await expect(comparison.nth(2)).toContainText("5–45 °C");
+      for (const column of await comparison.all()) await expect(column).toContainText("±3 mmHg");
+      await expect(result.getByText("Differs from captured value", { exact: true })).toHaveCount(2);
+      await expect(result).toContainText("already differs from capture");
+      await expect(result).toContainText("SIMULATED within old target");
+      await expect(result).toContainText("changed");
+      await dialog.getByText("Back to edit").click();
+      await expect(input).toBeFocused();
+      await expect(input).toHaveValue(proposed);
+      await preview.click();
+      await dialog.getByText("Discard proposal").click();
+      await expect(cell).toBeVisible();
+      expect(writes).toEqual([]);
+      expect(await tracer.exportProject()).toEqual(before);
+      await cell.click();
+      await input.fill(proposed);
+      await preview.click();
+      await dialog.getByRole("button", { name: "Apply change", exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await expect(cell).toContainText("5–45 °C");
+      expect(writes).toHaveLength(1);
+      const after = await tracer.exportProject();
+      expect(after.evidence).toEqual(before.evidence);
+      expect(after.current.relationships).toEqual(before.current.relationships);
+      expect((await tracer.getEntity(original.id)).version).toBe(original.version + 1);
+      expect(app.errors).toEqual([]);
+    },
+  );
+for (const width of [1440, 390])
+  test(
+    "Review and apply three connected Aster record types together at " + width + "px",
+    async ({ page, app }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const { tracer } = app;
+      const records = await Promise.all(
+        ["PRS-02", "SYS-02", "CMP-01"].map((key) => tracer.getEntity(app.entities[key].id)),
+      );
+      const statements = [
+        String(records[0].fields.statement).replace("10–40 °C", "5–45 °C"),
+        String(records[1].fields.statement).replace("15–35 °C", "5–45 °C"),
+        "Check the calibration table across 5–45 °C.",
+      ];
+      const before = await tracer.exportProject();
+      await page.goto(app.origin + "/?view=table");
+      await page.locator("#records-type").selectOption(records[0].type);
+      const grid = page.getByRole("grid", { name: "Records" });
+      await grid.getByRole("button", { name: /PRS-02 · Statement:/ }).click();
+      await grid.getByLabel(/^Statement/).fill(statements[0]);
+      await page.getByRole("button", { name: "Preview change" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByText("Review related changes").click();
+      const add = async (index: number) => {
+        const select = dialog.getByRole("combobox", { name: "Related record" });
+        await expect(dialog).toContainText("Edit related record");
+        const key = records[index].key!;
+        const option = select.locator("option").filter({ hasText: key });
+        await expect(option).toHaveCount(1);
+        await select.selectOption((await option.getAttribute("value"))!);
+        await dialog.getByText("Edit related record").click();
+        await dialog.getByLabel(/^Statement/).fill(statements[index]);
+        await dialog.getByText("Include in proposal").click();
+      };
+      await add(1);
+      page.once("dialog", (prompt) => prompt.dismiss());
+      await dialog.getByText("Back to Table").click();
+      await expect(dialog.locator("tbody tr")).toHaveCount(2);
+      await add(2);
+      await expect(dialog.locator("tbody tr")).toHaveCount(3);
+      await dialog.getByText("Undo last related edit").click();
+      await expect(dialog.locator("tbody tr")).toHaveCount(2);
+      await add(2);
+      await expect(dialog.getByText(/PRS-02 → .* → SYS-02 · Both included/)).toHaveCount(1);
+      await expect(dialog.getByText(/SYS-02 → .* → CMP-01 · Both included/)).toHaveCount(1);
+      await expect(
+        dialog.locator("[data-related] option").filter({ hasText: "CMP-01" }),
+      ).toHaveCount(0);
+      await expect(dialog).toContainText("RUN-01 · shared result");
+      for (const id of ["PRS-02", "SYS-02"]) {
+        const section = dialog.locator("[data-receipts]").filter({ hasText: id });
+        await section.locator("summary").first().click();
+        const run = section
+          .locator(".proposal-evidence details")
+          .filter({ has: page.locator("summary").filter({ hasText: "RUN-01" }) });
+        await run.locator("summary").click();
+        await expect(run.locator(".proposal-comparison section").last()).toContainText("5–45 °C");
+      }
+      expect(await tracer.exportProject()).toEqual(before);
+      await dialog.getByText("Apply changes").click();
+      await expect(dialog).toBeHidden();
+      const after = await tracer.exportProject();
+      expect(after.projectRevision).toBe(before.projectRevision + 1);
+      expect(after.evidence).toEqual(before.evidence);
+      expect(after.current.relationships).toEqual(before.current.relationships);
+      for (const [i, record] of records.entries())
+        expect(await tracer.getEntity(record.id)).toEqual({
+          ...record,
+          version: record.version + 1,
+          fields: { ...record.fields, statement: statements[i] },
+        });
+      expect(app.errors).toEqual([]);
+    },
+  );
+test("Table edits the shared component once and returns its identity to Graph", async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const original = await app.tracer.getEntity(app.entities["CMP-01"].id);
+  await page.goto(app.origin + "/?view=table");
+  await page.locator("#records-type").selectOption(original.type);
+  const grid = page.getByRole("grid", { name: "Records" });
+  await expect(grid.locator("tbody th button")).toHaveText(
+    Array.from({ length: 12 }, (_, i) => "CMP-" + String(i + 1).padStart(2, "0")),
+  );
+  await expect(grid.locator("[data-incoming-link]").first()).toBeVisible();
+  const visibleRows = () =>
+    grid.evaluate((table) => {
+      const bounds = table.parentElement!.getBoundingClientRect();
+      return [...table.querySelectorAll("tbody tr")].filter(
+        (row) => row.getBoundingClientRect().bottom <= bounds.bottom,
+      ).length;
+    });
+  const compact = await visibleRows();
+  expect(compact).toBeGreaterThanOrEqual(8);
+  const wrap = page.getByRole("button", { name: "Wrap text" });
+  await wrap.click();
+  expect(await visibleRows()).toBeLessThan(compact);
+  await wrap.click();
+  await grid.getByRole("button", { name: /CMP-01 · Owner:/ }).click();
+  const owner = grid.getByLabel(/^Owner/);
+  await owner.fill("Calibration");
+  for (const key of ["SYS-01", "SYS-02"]) {
+    const parent = await app.tracer.getEntity(app.entities[key].id);
+    await grid.getByRole("button", { name: "Inspect " + key + " for CMP-01", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText(String(parent.fields.statement));
+    await page.keyboard.press("Escape");
+    await expect(owner).toBeFocused();
+    await expect(owner).toHaveValue("Calibration");
+  }
+  await owner.press("Control+Enter");
+  await expect(grid.getByRole("button", { name: "CMP-01 · Owner: Calibration" })).toBeFocused();
+  const saved = await app.tracer.getEntity(original.id);
+  expect(saved.fields).toEqual({ ...original.fields, owner: "Calibration" });
+  expect(saved.version).toBe(original.version + 1);
+  await page.locator("#records-columns").click();
+  await page.locator("#records-incoming").selectOption("");
+  await expect(grid.locator("[data-incoming]")).toHaveCount(0);
+  await page.locator("[data-view=graph]").click();
+  await expect(page.locator('.node[data-key="CMP-01"]')).toHaveAttribute("aria-pressed", "true");
+  expect(app.errors).toEqual([]);
+});
+
 async function selectArtifact(page: Page, key: string) {
   await expect(page.locator(".node").first()).toBeVisible();
   await page.keyboard.press("Control+k");
@@ -45,6 +264,86 @@ async function selectArtifact(page: Page, key: string) {
   if (await expand.isVisible()) await expand.click();
 }
 
+test("Inspector preview shares recorded context, guards a retained edit and applies multiple fields together", async ({
+  page,
+  app,
+}) => {
+  await page.goto(app.origin);
+  await selectArtifact(page, "PRS-02");
+  const before = await app.tracer.exportProject();
+  const original = await app.tracer.getEntity(app.entities["PRS-02"].id);
+  const proposed = String(original.fields.statement).replace("10–40 °C", "5–45 °C");
+  await page.getByRole("button", { name: "Edit statement", exact: true }).click();
+  const field = page.locator("#inline-value");
+  await field.fill(proposed);
+  const preview = page.locator(".inspector [data-action=preview-edit]");
+  await preview.click();
+  const dialog = page.locator("#workspace-dialog");
+  await expect(dialog.locator(".proposal-values")).toContainText("5–45 °C");
+  await expect(dialog.locator(".proposal-evidence")).toContainText("RUN-01");
+  await dialog.getByText("Back to edit").click();
+  await expect(field).toBeFocused();
+  await page.locator("[data-view=table]").click();
+  await page.getByRole("button", { name: /PRS-02 · Statement:/ }).click();
+  await expect(page.locator(".workspace-notice")).toContainText("pending edit in Inspector");
+  await expect(page.locator(".records-edit")).toHaveCount(0);
+  await page.locator("[data-view=graph]").click();
+  await expect(field).toHaveValue(proposed);
+  await page.getByRole("button", { name: "Edit artifact", exact: true }).click();
+  await page.locator("#draft-title").fill("Extended operating range");
+  await preview.click();
+  await expect(dialog.locator("tbody tr")).toHaveCount(2);
+  expect(await app.tracer.exportProject()).toEqual(before);
+  await dialog.getByText("Apply changes").click();
+  await expect(dialog).toBeHidden();
+  expect(await app.tracer.getEntity(original.id)).toEqual({
+    ...original,
+    version: original.version + 1,
+    fields: { ...original.fields, title: "Extended operating range", statement: proposed },
+  });
+  expect(await app.tracer.workspaceClock()).toBe(before.projectRevision + 1);
+  expect(app.errors).toEqual([]);
+});
+test("Matrix and Table protect the same native record and share change preview", async ({
+  page,
+  app,
+}) => {
+  await page.goto(app.origin + "/?view=matrix");
+  const head = await app.tracer.workspaceClock();
+  const cell = page.locator('[data-grid-artifact="PRS-01"]').first();
+  await cell.dblclick();
+  const editor = page.locator("#matrix-cell-form");
+  const title = editor.locator("[name=title]");
+  await title.fill("One pending title");
+  await page.locator("[data-view=table]").click();
+  await expect(page.locator("[data-view=matrix]")).toHaveAttribute("data-resume", "");
+  const tableCell = page.getByRole("button", { name: /PRS-01 · Title:/ });
+  await tableCell.click();
+  await expect(page.locator(".workspace-notice")).toContainText("pending edit in Matrix");
+  await expect(page.locator(".records-edit")).toHaveCount(0);
+  await page.getByRole("button", { name: "Resume Matrix edit" }).click();
+  await expect(title).toHaveValue("One pending title");
+  await editor.getByText("Preview change").click();
+  const dialog = page.locator("#workspace-dialog");
+  await expect(dialog.locator(".proposal-values")).toContainText("One pending title");
+  await dialog.getByText("Back to edit").click();
+  await expect(title).toHaveValue("One pending title");
+  expect(await app.tracer.workspaceClock()).toBe(head);
+  await editor.getByText("Preview change").click();
+  await dialog.getByText("Apply change", { exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  expect(await app.tracer.workspaceClock()).toBe(head + 1);
+  await page.locator("[data-view=table]").click();
+  await tableCell.click();
+  await page.locator(".records-edit input").fill("Retained Table title");
+  await page.locator("[data-view=matrix]").click();
+  await cell.dblclick();
+  await expect(page.locator(".workspace-notice")).toContainText("pending edit in Table");
+  await expect(editor).toHaveCount(0);
+  await page.getByRole("button", { name: "Resume Table edit" }).click();
+  await expect(page.locator(".records-edit input")).toHaveValue("Retained Table title");
+  expect(app.errors).toEqual([]);
+});
 for (const width of [1440, 680, 390]) {
   test(`inspector retains draft fields, reading position and keyboard focus at ${width}px`, async ({
     page,

@@ -4,10 +4,12 @@ import { configurationReceiptComparison } from "./configuration-applicability.ts
 import { configurationImpact } from "./configuration-impact.ts";
 import { exactConfigurationInputFields } from "./configuration-input.ts";
 import { canonical } from "../../core/evidence.ts";
+import { collectionScope } from "../../core/collection.ts";
 import { viewDefinition } from "../../core/presentation.ts";
 import {
   baseline,
   changeset,
+  comparedState,
   changesetResult,
   comparison,
   configuration,
@@ -39,6 +41,11 @@ import {
 import { read, write } from "./definition.ts";
 import { inputSchema, operation, strictObject } from "./input.ts";
 import * as q from "./query.ts";
+const traceStep = strictObject({
+  type: text,
+  direction: union(literal("incoming"), literal("outgoing")),
+});
+const pathEntry = object({ link: relationship, other: entity });
 export const nativeReads = {
   "/api/configuration-impact": read({
     features: ["configuration-impact"],
@@ -120,6 +127,49 @@ export const nativeReads = {
     }),
     handle: ({ tracer }) => tracer.exportProject(),
   }),
+  "/api/proposal-context": read({
+    query: q.query({
+      id: q.textParam,
+      field: q.textParam,
+      trace: q.optionalParam(q.jsonParam(strictObject({ first: traceStep, second: traceStep }))),
+      expectedVersion: q.positive,
+      expectedSchemaVersion: q.positive,
+      expectedProjectRevision: q.integerParam,
+    }),
+    response: object({
+      projectRevision: integer(),
+      evidenceRevision: integer(),
+      schemaVersion: integer(1),
+      record: entity,
+      field: text,
+      paths: array(pathEntry),
+      connectionTypes: array(text),
+      trace: nullable(
+        object({
+          branches: array(
+            object({
+              link: relationship,
+              other: entity,
+              next: nullable(object({ entries: array(pathEntry), more: boolean })),
+            }),
+          ),
+          more: boolean,
+        }),
+      ),
+      morePaths: boolean,
+      uses: array(
+        object({
+          output: entity,
+          outcome: text,
+          at: text,
+          comparison: comparedState,
+          superseded: boolean,
+        }),
+      ),
+      moreUses: boolean,
+    }),
+    handle: ({ tracer }, input) => tracer.getProposalContext(input),
+  }),
   "/api/workspace-clock": read({
     query: q.query({}),
     response: integer(),
@@ -141,10 +191,43 @@ export const nativeReads = {
     }),
     handle: ({ tracer }, input) => tracer.workspaceWindow(input),
   }),
+  "/api/workspace-outgoing": read({
+    query: q.query({
+      revision: q.integerParam,
+      sources: q.csv,
+      type: q.textParam,
+      after: q.optionalParam(q.textParam),
+    }),
+    response: array(
+      object({
+        source: text,
+        entries: array(object({ target: entity, link: relationship })),
+        nextAfter: optional(text),
+      }),
+    ),
+    handle: ({ tracer }, input) => tracer.workspaceOutgoing(input),
+  }),
+  "/api/workspace-incoming": read({
+    query: q.query({
+      revision: q.integerParam,
+      targets: q.csv,
+      type: q.textParam,
+      after: q.optionalParam(q.textParam),
+    }),
+    response: array(
+      object({
+        target: text,
+        entries: array(object({ source: entity, link: relationship })),
+        nextAfter: optional(text),
+      }),
+    ),
+    handle: ({ tracer }, input) => tracer.workspaceIncoming(input),
+  }),
   "/api/workspace-page": read({
     query: q.query({
       revision: q.integerParam,
       kind: q.choice("entity", "relationship"),
+      collection: q.optionalParam(q.jsonParam(collectionScope)),
       type: q.optionalParam(q.textParam),
       after: q.optionalParam(q.textParam),
     }),
@@ -452,6 +535,7 @@ export const nativeWrites = {
       commandId: optional(text),
       expectedSchemaVersion: number,
       expectedProjectRevision: optional(number),
+      expectedEvidenceRevision: optional(number),
       operations: array(operation),
     },
     changesetResult,

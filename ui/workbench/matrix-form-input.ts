@@ -1,4 +1,4 @@
-import { requiredField, suggestedKey } from "./authoring-policy.ts";
+import { suggestedKey, saveShortcut } from "./authoring-policy.ts";
 import type {
   MatrixActions,
   MatrixContext,
@@ -6,21 +6,17 @@ import type {
   RelationshipDraft,
 } from "./matrix-types.ts";
 
-function updateField(draft: MatrixDraft, name: string, value: string) {
-  switch (name) {
-    case "key":
-    case "title":
-    case "statement":
-      draft[name] = value;
-      break;
-    case "scope":
-    case "query":
-      if (draft.kind === "relationship") draft[name] = value;
-      break;
-    case "type":
-      if (draft.kind === "root") draft.type = value;
-      break;
-  }
+function updateField(
+  draft: MatrixDraft,
+  input: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+) {
+  const { name, value, dataset } = input;
+  if (dataset.recordField !== undefined)
+    draft.changes = { ...draft.changes, [dataset.recordField]: value };
+  else if (dataset.linkField !== undefined && draft.kind === "relationship")
+    draft.linkChanges = { ...draft.linkChanges, [dataset.linkField]: value };
+  else if (name === "key") draft.key = value;
+  else if (name === "query" && draft.kind === "relationship") draft.query = value;
 }
 function bindPicker(
   get: () => MatrixContext,
@@ -30,12 +26,11 @@ function bindPicker(
 ) {
   function finishPick(commit: boolean) {
     const next = get().app.querySelector<HTMLFormElement>("#matrix-cell-form");
-    if (
-      (commit && draft.scope.trim()) ||
-      !requiredField(get().data.schema, "relationshipTypes", draft.type, "scope")
-    )
-      next?.requestSubmit();
-    else next?.querySelector<HTMLInputElement>('[name="scope"]')?.focus();
+    const field = next?.querySelector<HTMLElement>("[data-link-field]");
+    const missing = next?.querySelector<HTMLElement>("[data-link-field]:invalid");
+    if (missing) missing.focus();
+    else if (commit || !field) next?.requestSubmit();
+    else field.focus();
   }
   function pick(button: HTMLButtonElement | null | undefined, commit = false) {
     if (!button || button.disabled) return;
@@ -104,11 +99,10 @@ function bindPicker(
         key: suggestedKey(get().model.records, draft.targetType),
         expanded: false,
         fullDetails: false,
-        title: "",
-        statement: "",
+        changes: {},
       });
       get().render();
-      get().app.querySelector<HTMLInputElement>('#matrix-cell-form [name="title"]')?.focus();
+      get().app.querySelector<HTMLInputElement>("#matrix-cell-form [data-record-field]")?.focus();
     },
     { signal },
   );
@@ -128,7 +122,7 @@ export function bindMatrixForm(
     input.addEventListener(
       "input",
       () => {
-        updateField(draft, input.name, input.value);
+        updateField(draft, input);
         if (input.name !== "query" || draft.kind !== "relationship") return;
         draft.targetKey = "";
         draft.targetId = null;
@@ -147,7 +141,11 @@ export function bindMatrixForm(
       draft.expanded = true;
       draft.fullDetails = true;
       get().render();
-      get().app.querySelector<HTMLTextAreaElement>('[name="statement"]')?.focus();
+      get()
+        .app.querySelector<HTMLElement>(
+          '#matrix-cell-popover label + label [data-record-field], #matrix-cell-popover [name="key"]',
+        )
+        ?.focus();
     },
     { signal },
   );
@@ -155,13 +153,25 @@ export function bindMatrixForm(
     "change",
     (event) => {
       if (draft.kind !== "root") return;
-      draft.type = (event.currentTarget as HTMLSelectElement).value;
-      draft.key = suggestedKey(get().model.records, draft.type);
+      const next = (event.currentTarget as HTMLSelectElement).value;
+      draft.byType ??= new Map();
+      draft.byType.set(draft.type, { changes: draft.changes, key: draft.key });
+      const prior = draft.byType.get(next);
+      draft.changes = prior?.changes ?? {};
+      draft.type = next;
+      draft.key = prior?.key ?? suggestedKey(get().model.records, draft.type);
       get().render();
     },
     { signal },
   );
   if (draft.kind === "relationship") bindPicker(get, form, draft, signal);
+  form.querySelector("[data-cell-preview]")?.addEventListener(
+    "click",
+    () => {
+      if (form.reportValidity()) void actions.save(form, true);
+    },
+    { signal },
+  );
   form.querySelector("[data-cell-cancel]")?.addEventListener("click", actions.cancel, { signal });
   form.querySelector("[data-cell-edit-artifact]")?.addEventListener(
     "click",
@@ -175,12 +185,13 @@ export function bindMatrixForm(
   form.addEventListener(
     "keydown",
     (event) => {
+      if (event.isComposing) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
         actions.cancel();
       }
-      if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      if (saveShortcut(event)) {
         event.preventDefault();
         form.requestSubmit();
       }

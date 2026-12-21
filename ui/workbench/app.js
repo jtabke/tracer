@@ -8,7 +8,7 @@ import { createRelationshipScopeEditor } from "./relationship-scope-editor.ts";
 import { createArtifactEditor } from "./artifact-editor.ts";
 import { createAuthoringDialogs } from "./authoring-dialogs.ts";
 import { captureOpener, createWorkspaceDialog } from "./workspace-dialog.ts";
-import { textDraftChanged } from "./artifact-draft.ts";
+import { textDraftChanged, textFields } from "./artifact-draft.ts";
 import { createInspectorInteractions } from "./inspector-interactions.ts";
 import { mountWorkspaceSearch } from "./workspace-search.ts";
 import { matrixColumns, matrixColumnChoices } from "./matrix-columns.ts";
@@ -45,6 +45,9 @@ import {
 import { MAX_VISIBLE, relationshipLabel, typeName, titleCase } from "./presentation.ts";
 import { renderHistoryPanel, renderTimeline } from "./history-renderer.ts";
 import { createWorkspaceIdentities } from "./workspace-identities.ts";
+import { createWorkspaceCommit } from "./workspace-commit.ts";
+import { workspaceHeader } from "./workspace-header.ts";
+import { createWorkspaceEditors, releaseCleanEditors } from "./workspace-editors.ts";
 import { createWorkspaceReader, viewIntent } from "./workspace-reader.ts";
 import { significantEvents, diffAt } from "./workspace-history.ts";
 export async function startWorkbench({ staticData, staticDatabases } = {}) {
@@ -141,7 +144,7 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
       workspace.data.trace.root,
       workspace.data.trace.keys,
       workspace.head,
-      params.get("view"),
+      !native && params.get("view") === "table" ? "graph" : params.get("view"),
       innerWidth > 1050,
     ),
     density: "compact",
@@ -213,10 +216,49 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
   let recoveryIdentity;
   let recoveryUnavailable = false;
   let recoveredUncertain = false;
+  let graphFocus,
+    frameTableSelection = false;
+  const commit = createWorkspaceCommit({
+    app,
+    dialog,
+    state,
+    notify,
+    render,
+    inspect: inspectUnconfirmedSave,
+    busy: inspectorInteractions.busy,
+    blocked: () =>
+      writesBlocked() || readPending || state.readBlocked || state.revision !== workspace.head,
+    unknown: () => native?.mutations.snapshot().status === "unknown",
+    schemaVersion: () => workspace.data.schema.version,
+    save: (...args) => native.save(...args),
+    refresh: async (ids) => {
+      const next = await reloadWindow(ids);
+      workspace.adopt(next, "saved", state);
+      model = workspace.model(state);
+    },
+  });
+  const { table, inspectorProperties, matrixProperties, resumeOwner } = createWorkspaceEditors({
+    native,
+    dialog,
+    state,
+    open: (title, body) => openDialog(title, body),
+    app,
+    render,
+    commit,
+    notify,
+    data: () => workspace.data,
+    records: () => model.records,
+    selected: () => state.selected,
+    select: (key) => selectSubject(key),
+    historical: () => state.revision !== workspace.head,
+    locked: () => state.readBlocked || readPending || writesBlocked(),
+    pending: () => state.saving || nativePending(),
+  });
   const hasDrafts = () =>
     Boolean(
       state.evidenceDirty ||
       state.matrixDraft ||
+      table.hasDraft() ||
       [...state.relationshipDrafts].some(
         ([id, draft]) => draft.scope !== model.links.find((link) => link.id === id)?.scope,
       ) ||
@@ -229,6 +271,7 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
       recoveryIdentity = workspace.data.changesets[0]?.id;
       recovery = createRecovery(workspaceStorage, recoveryIdentity);
     }
+    state.collectionId = table.collectionId();
     const stored = recovery.save(
       state,
       workspace.head,
@@ -240,7 +283,7 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     if (recoveryIdentity && !stored && !recoveryUnavailable) {
       recoveryUnavailable = true;
       notify(
-        "Working context could not be saved in this browser. Engineering records and named Matrix recipes remain in SQLite.",
+        "Working context could not be saved in this browser. Engineering records and named views remain in SQLite.",
       );
     }
   };
@@ -288,8 +331,9 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
       recovery = createRecovery(workspaceStorage, recoveryIdentity);
       const saved = recovery.restore(state, workspace.head);
       if (saved) await restoreNeighborhood();
+      if (state.collectionId) table.restoreCollection(state.collectionId);
       if (!saved && !params.has("view")) adoptInitialMatrix();
-      if (["graph", "matrix", "history"].includes(params.get("view"))) {
+      if (["graph", "table", "matrix", "history"].includes(params.get("view"))) {
         state.perspective = params.get("view");
         state.evidenceOpen = false;
       }
@@ -340,7 +384,7 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     applyDraft,
     cancelEditAction,
     cancelInlineAction,
-  } = createArtifactEditor(editingContext);
+  } = createArtifactEditor(editingContext, inspectorProperties);
   const { bindRelationshipScope } = createRelationshipScopeEditor({
     ...editingContext,
     unknown: () => native?.mutations.snapshot().status === "unknown",
@@ -349,7 +393,7 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
   const openDialog = createWorkspaceDialog({
     app,
     dialog,
-    canDismiss: () => !state.saving,
+    canDismiss: () => !state.saving && native?.mutations.snapshot().status !== "saving",
     escape: editingContext.escape,
     prepare: () => {
       graphInput.clearSelection();
@@ -367,9 +411,10 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     pickEvent,
     stepEvent,
     select,
-    showDetails,
+    selectSubject,
+    showDetails: showTextDetails,
     closeDetails,
-    changePerspective,
+    changePerspective: switchView,
     visitRevision,
     openArtifactAction,
     backWorkspaceAction,
@@ -403,6 +448,8 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     notify,
     panelMode,
     focus: (target) => {
+      // The Table editor restores the pending field or selection after its read completes.
+      if (target === "table" && table.hasDraft() && state.revision === workspace.head) return;
       if (typeof target === "object") {
         document
           .querySelector(`[data-key="${CSS.escape(target.key)}"]`)
@@ -415,6 +462,7 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
         details: '[data-action="details"]',
         "artifact-heading": ".inspector h2",
         graph: '[data-view="graph"]',
+        table: '[data-view="table"]',
         matrix: '[data-view="matrix"]',
         history: '[data-view="history"]',
       };
@@ -425,6 +473,46 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
         .querySelector(".matrix .selected-link")
         ?.scrollIntoView({ block: "nearest", inline: "nearest" }),
   });
+  function changePerspective(view) {
+    if (view === "table" && state.perspective !== "table") {
+      graphInput.flushSelection();
+      table.enter(model.records.get(state.selected));
+    }
+    graphFocus = undefined;
+    if (view === "graph" && state.perspective === "table" && model.records.has(state.selected)) {
+      graphFocus = model.records.get(state.selected).id;
+      state.pathPreview = null;
+      if (!state.visible.has(state.selected)) {
+        frameTableSelection = true;
+        if (state.visible.size >= MAX_VISIBLE) {
+          state.focusReturn ??= {
+            visible: [...state.visible],
+            baseScope: [...state.baseScope],
+            filter: state.filter,
+            pathIds: state.pathLinkIds ? [...state.pathLinkIds] : null,
+          };
+          state.visible = new Set();
+          notify("Graph limit reached. Showing the selected record. Use Previous scope to return.");
+        }
+        state.visible.add(state.selected);
+      }
+    }
+    switchView(view);
+  }
+  function showDetails(edit = false) {
+    const record = model.records.get(state.selected);
+    if (
+      edit &&
+      projectTools &&
+      record &&
+      state.revision === workspace.head &&
+      !textFields.some((field) => supportsTextField(record, field))
+    ) {
+      projectTools.open("item");
+      return;
+    }
+    showTextDetails(edit);
+  }
   const graphLayout = createGraphLayout({
     state,
     app,
@@ -504,6 +592,7 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     const paths = {
       graph:
         '<circle cx="5" cy="5" r="2"/><circle cx="19" cy="7" r="2"/><circle cx="10" cy="19" r="2"/><path d="m7 5 10 2M6 7l3 10m3 0 6-8"/>',
+      table: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>',
       matrix:
         '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 10h18M10 3v18M3 16h18M16 3v18"/>',
       documentation: '<path d="M4 4h7l1 2 1-2h7v16h-7l-1 1-1-1H4ZM12 6v15"/>',
@@ -543,72 +632,6 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     if (innerWidth <= 760) return "sheet";
     const availableWidth = innerWidth - 176;
     return availableWidth - state.width - 22 < 640 ? "drawer" : "docked";
-  }
-  async function commit(
-    operations,
-    errorElement = null,
-    schemaVersion = workspace.data.schema.version,
-  ) {
-    if (state.saving || readPending || state.readBlocked || state.revision !== workspace.head)
-      return null;
-    state.saving = true;
-    inspectorInteractions.busy(true, true);
-    const dialogControls = [
-      ...dialog.querySelectorAll(
-        '#connection-form input, #connection-form textarea, #connection-form select, [data-cancel-connection], [aria-label="Close dialog"]',
-      ),
-    ].map((control) => ({ control, disabled: control.disabled }));
-    dialogControls.forEach(({ control }) => (control.disabled = true));
-    document
-      .querySelectorAll('button[type="submit"], [data-apply-field], [data-action="apply-edit"]')
-      .forEach((button) => (button.disabled = true));
-    let saved;
-    try {
-      saved = await native.save(schemaVersion, operations);
-      const next = await reloadWindow(saved.results.map((item) => item.id));
-      workspace.adopt(next, "saved", state);
-      model = workspace.model(state);
-      return saved;
-    } catch (error) {
-      if (saved) state.readBlocked = true;
-      const message = saved
-        ? "Saved, but the refreshed project could not be loaded. Reload before editing again."
-        : error.message;
-      if (!errorElement) {
-        notify(message);
-        render();
-        errorElement = app.querySelector(".workspace-notice");
-      }
-      if (errorElement) {
-        errorElement.textContent = message;
-        if (native.mutations.snapshot().status === "unknown") {
-          errorElement.classList.add("save-recovery");
-          const inspect = document.createElement("button");
-          inspect.type = "button";
-          inspect.textContent = "Inspect saved result";
-          inspect.dataset.inspectOutcome = "";
-          errorElement.append(inspect);
-
-          inspect.onclick = () => inspectUnconfirmedSave(inspect, errorElement);
-        }
-      }
-      return null;
-    } finally {
-      state.saving = false;
-      dialogControls.forEach(({ control, disabled }) => {
-        if (control.isConnected) control.disabled = disabled;
-      });
-      inspectorInteractions.busy(
-        state.readBlocked || native.mutations.snapshot().status === "unknown",
-      );
-      document
-        .querySelectorAll('button[type="submit"], [data-apply-field], [data-action="apply-edit"]')
-        .forEach(
-          (button) =>
-            (button.disabled =
-              state.readBlocked || native.mutations.snapshot().status === "unknown"),
-        );
-    }
   }
   function relevantFeed() {
     if (workspace.data.feed) return workspace.data.feed;
@@ -718,6 +741,7 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
       projectTools?.hasDrafts() ||
       state.evidenceDirty ||
       state.matrixDraft ||
+      table.hasDraft() ||
       state.relationshipDrafts.size ||
       state.drafts.size ||
       state.localEntities.size ||
@@ -811,7 +835,17 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     return next;
   }
   function desiredView() {
-    return viewIntent(state, workspace.head, model?.records, wideRequested, catalogRequested);
+    const intent = viewIntent(
+      state,
+      workspace.head,
+      model?.records,
+      wideRequested,
+      catalogRequested,
+    );
+    if (state.perspective === "table") return table.request(intent);
+    if (graphFocus && intent.scope === "opening" && state.perspective === "graph")
+      return { ...intent, scope: "focus", focusId: graphFocus };
+    return intent;
   }
   async function requireProject(catalogOnly = false) {
     if (!reader) return true;
@@ -840,6 +874,8 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     const previousScroll = app.querySelector(".matrix-scroll");
     if (previousScroll)
       state.matrixScroll = { top: previousScroll.scrollTop, left: previousScroll.scrollLeft };
+    table.capture();
+    releaseCleanEditors(editingContext);
     gridEditor.dispose();
     if (!projectTools?.pageOpen() && app.querySelector("#verification-slot"))
       projectTools?.detachPage();
@@ -872,11 +908,6 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
   function renderReloadAcknowledgment() {
     return recoveredUncertain
       ? '<button data-action="acknowledge-reload">I inspected the saved records and History</button>'
-      : "";
-  }
-  function renderCreateRecordAction() {
-    return native
-      ? `<button data-action="create-record" ${state.revision !== workspace.head || state.readBlocked || state.saving ? "disabled" : ""}>Create record</button>`
       : "";
   }
   function renderReadRecovery() {
@@ -914,6 +945,7 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     function renderWorkspacePerspective() {
       if (projectTools?.pageOpen()) return '<div id="verification-slot"></div>';
       if (state.settingsOpen) return renderProjectSettings(writesBlocked());
+      if (activePanel() === "table") return table.markup();
       return state.evidenceOpen
         ? '<div id="evidence-slot"></div>'
         : state.perspective === "graph"
@@ -957,46 +989,6 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
         : "";
     }
 
-    function renderSelectionActions() {
-      return state.artifactFull
-        ? `<button data-action="back-workspace">← Back to ${state.perspective}</button>`
-        : state.perspective === "history"
-          ? `<button data-action="inspect-revision">Explore potential impact ↗</button>`
-          : state.pathLinkIds && state.investigation
-            ? `<button data-action="return-change">← Change r${state.investigation.event}</button><button data-action="details">Inspect</button>`
-            : `<button data-action="details">${mono(state.selected)} · Inspect</button>`;
-    }
-
-    function renderAssessmentAction() {
-      return native &&
-        !state.evidenceOpen &&
-        !(state.revision === workspace.head && (state.investigation || state.evidenceDirty))
-        ? `<button data-action="assess-evidence" ${state.revision !== workspace.head || !assessmentSubject() ? "disabled" : ""}>${state.evidenceDirty ? "Resume evidence review" : "Review changed evidence"}</button>`
-        : "";
-    }
-
-    function renderWorkspaceHeading() {
-      if (projectTools?.pageOpen())
-        return { assessments: "Change assessments", verification: "Verification", schema: "Model" }[
-          projectTools.pageOpen()
-        ];
-      if (state.settingsOpen) return "Project settings";
-      if (state.evidenceOpen) return "Evidence review";
-      if (state.artifactFull) return "Artifact";
-      if (state.perspective === "history") return `History · r${state.event}`;
-      if (state.perspective === "matrix")
-        return state.matrixMode === "traceability" ? "Traceability" : "Relationships";
-      return workspace.data.schema.entityTypes.product_requirement
-        ? "Requirement trace"
-        : "Connections";
-    }
-
-    function renderContextActions() {
-      if (projectTools?.pageOpen()) return "";
-      return state.settingsOpen
-        ? '<button data-action="workspace">Back to workspace</button>'
-        : renderCreateRecordAction() + renderAssessmentAction() + renderSelectionActions();
-    }
     function workareaMode() {
       if (projectTools?.pageOpen()) return "verification-focused";
       if (state.settingsOpen) return "settings-focused";
@@ -1008,13 +1000,25 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     const record = model.records.get(state.selected),
       count = visibleKeys().length,
       atHead = state.revision === workspace.head;
-    const workspaceTabs = `<nav class="view-switch workspace-perspectives" aria-label="Workspace perspective">${["graph", "matrix", "history"].map((view) => `<button data-view="${view}" aria-pressed="${state.perspective === view}">${icon(view)}${view[0].toUpperCase() + view.slice(1)}</button>`).join("")}</nav>`;
     updateSurface({
       page: projectTools?.pageOpen() || "workspace",
       panel: activePanel(),
       sidebar: projectSidebar(),
-      header: `<header class="topbar"><button class="navigation-toggle" data-action="open-navigation" aria-label="Open navigation" aria-haspopup="dialog">☰</button><div class="crumb">${databasePicker()}<span>/</span><button data-action="reset">${workspace.data.schema.entityTypes.product_requirement ? "Requirement trace" : "Connections"}</button></div>${workspaceTabs}<button class="search-button" data-action="search">Search <kbd>⌘ K</kbd></button></header>`,
-      context: `<section class="context details-visible"><div><h1>${renderWorkspaceHeading()}</h1><p>${mono(state.selected)}${state.edge ? " · Relationship selected" : ""}${state.perspective === "matrix" ? "" : ` &nbsp; / &nbsp; ${count} artifacts`}${state.revision !== workspace.head ? ` &nbsp; / &nbsp; r${state.revision} · read-only` : ""}</p></div><div class="context-actions">${renderContextActions()}</div></section>`,
+      ...workspaceHeader({
+        state,
+        native: Boolean(native),
+        head: workspace.head,
+        count,
+        page: projectTools?.pageOpen() || false,
+        engineering: Boolean(workspace.data.schema.entityTypes.product_requirement),
+        databasePicker,
+        assessmentSubject,
+        mono,
+        icon,
+        pendingTable: table.hasDraft(),
+        pendingMatrix: Boolean(state.matrixDraft),
+        resume: resumeOwner(record?.id),
+      }),
       banners: renderRevisionBanner() + renderInvestigationBanner() + renderAssessmentSummarySlot(),
       mode: workareaMode(),
       backdrop: renderInspectorBackdrop(),
@@ -1050,6 +1054,12 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     return renderProjectSidebar({
       brand,
       workspaceIcon: icon("graph"),
+      collections:
+        native &&
+        ["table", "graph", "matrix", "history"].includes(activePanel()) &&
+        !state.artifactFull
+          ? table.shortcuts(activePanel() === "table")
+          : "",
       project:
         databases.find((database) => database.id === currentProject)?.title ?? "Local project",
       native: Boolean(native),
@@ -1120,7 +1130,8 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     drawEdges();
     drawNodeActions();
     graphInput.bind(canvas);
-    if (frameGraph) action("frame");
+    if (frameGraph || frameTableSelection) action("frame");
+    frameTableSelection = false;
   }
 
   function drawEdges() {
@@ -1327,7 +1338,8 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
       native,
       app,
       projection: matrixProjection,
-      commit,
+      properties: matrixProperties,
+      commit: matrixProperties.commit,
       render,
       notify,
       recover: showPendingSave,
@@ -1581,6 +1593,10 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     edit: () => showDetails(true),
     "cancel-edit": cancelEditAction,
     "apply-edit": () => applyDraft(),
+    "preview-edit": () => applyDraft(state.inlineField, true),
+    "resume-table": () => changePerspective("table"),
+    "resume-matrix": () => changePerspective("matrix"),
+    "resume-inspector": () => showDetails(true),
     "cancel-inline": cancelInlineAction,
     "open-artifact": openArtifactAction,
     "back-workspace": backWorkspaceAction,
@@ -1732,6 +1748,14 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
       projectTools.verify(requirement);
   }
   async function action(name) {
+    if (name.startsWith("collection:")) {
+      graphInput.flushSelection();
+      if (table.openShortcut(name.slice("collection:".length))) {
+        graphFocus = undefined;
+        switchView("table");
+      }
+      return;
+    }
     if (name === "acknowledge-reload") {
       recoveredUncertain = false;
       await refreshAssessmentWorkspace();
@@ -1788,7 +1812,8 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     render();
   }
   function bind() {
-    workspaceBindings.reset();
+    const signal = workspaceBindings.reset();
+    table.bind(signal);
     const change = (selector, handle) => on(selector, "change", handle);
     change("#matrix-recipe", (recipe) => matrixRecipes.load(recipe.value));
     inspectorBindings.bind();

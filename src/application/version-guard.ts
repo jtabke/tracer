@@ -1,6 +1,16 @@
 import { ensure } from "../core/model.ts";
 import type { ErrorDetails } from "../core/model.ts";
 
+export async function expectReviewedState(
+  tx: Pick<import("./ports/repository.ts").Transaction, "headRevision" | "impactEvidenceRevision">,
+  input: { expectedProjectRevision?: number; expectedEvidenceRevision?: number },
+) {
+  if (input.expectedProjectRevision !== undefined)
+    expectProjectRevision(await tx.headRevision(), input.expectedProjectRevision);
+  if (input.expectedEvidenceRevision !== undefined)
+    expectEvidenceRevision(await tx.impactEvidenceRevision(), input.expectedEvidenceRevision);
+}
+
 export function expectVersion(
   actual: number,
   expected: number,

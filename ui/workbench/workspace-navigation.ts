@@ -1,7 +1,7 @@
 import type { Camera, GraphLink, GraphPaths, Point } from "./graph-geometry.ts";
 import type { MatrixDraft } from "./matrix-types.ts";
 
-type Perspective = "graph" | "matrix" | "history";
+type Perspective = "table" | "graph" | "matrix" | "history";
 type HistorySubject = { key: string; linkId: string | null };
 type Investigation = { subject: HistorySubject; event: number; revision: number };
 type FocusReturn = {
@@ -66,7 +66,7 @@ type Options = {
   neighborhood(): { keys: string[]; omitted: number };
   selection: { clear(): void; flush(): void };
   rememberDraft(): void;
-  beginDraft(): void;
+  beginDraft(): void | boolean;
   render(): void;
   notify(message: string): void;
   panelMode(): string;
@@ -85,12 +85,12 @@ export function createNavigationState(
     selected: root,
     visible: new Set(keys),
     baseScope: new Set(keys),
-    perspective: view === "matrix" || view === "history" ? view : "graph",
+    perspective: view === "matrix" || view === "history" || view === "table" ? view : "graph",
     revision: head,
     event: head,
     assessment: null,
-    inspector: view === "matrix" ? false : wide,
-    inspectorPrefs: { graph: wide, matrix: false, history: wide },
+    inspector: view === "matrix" || view === "table" ? false : wide,
+    inspectorPrefs: { graph: wide, table: false, matrix: false, history: wide },
     sheetState: "collapsed",
     pathLinkIds: null,
     pathRoot: null,
@@ -152,7 +152,7 @@ export function createWorkspaceNavigation(options: Options) {
     if (next) pickEvent(next.revision);
   }
 
-  function select(key: string, open = false) {
+  function selectSubject(key: string) {
     state.evidenceOpen = false;
     options.selection.clear();
     options.rememberDraft();
@@ -163,6 +163,9 @@ export function createWorkspaceNavigation(options: Options) {
     state.more = false;
     state.editing = false;
     state.inlineField = null;
+  }
+  function select(key: string, open = false) {
+    selectSubject(key);
     if (open) state.inspector = true;
     options.render();
     if (state.inspector && options.panelMode() === "drawer" && !state.artifactFull)
@@ -176,7 +179,7 @@ export function createWorkspaceNavigation(options: Options) {
     state.editing = edit && state.revision === options.head();
     state.inlineField = null;
     if (state.editing) {
-      options.beginDraft();
+      if (options.beginDraft() === false) state.editing = false;
       state.sheetState = "partial";
     }
     options.render();
@@ -202,7 +205,7 @@ export function createWorkspaceNavigation(options: Options) {
       state.historySubject = { key: state.selected, linkId: state.edge };
     if (!state.artifactFull) state.inspectorPrefs[state.perspective] = state.inspector;
     state.perspective = view;
-    state.inspector = state.inspectorPrefs[view];
+    state.inspector = state.inspectorPrefs[view] ?? false;
     state.artifactFull = false;
     options.render();
     if (view === "matrix" && state.edge) options.revealMatrixRelationship();
@@ -370,6 +373,7 @@ export function createWorkspaceNavigation(options: Options) {
     pickEvent,
     stepEvent,
     select,
+    selectSubject,
     showDetails,
     closeDetails,
     changePerspective,

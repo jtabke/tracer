@@ -71,6 +71,34 @@ for (const [domain, width] of [
       await expect(panel.getByLabel("Judgment rationale", { exact: true })).toHaveValue(
         "This specific known candidate requires no revision under the declared scope.",
       );
+      // Enter the retained field before the page-opening frame runs.
+      await page.getByRole("button", { name: "← Back to investigation", exact: true }).click();
+      await page.evaluate(() => {
+        const observer = new MutationObserver(() => {
+          const field = document.querySelector<HTMLTextAreaElement>(
+            '.assessment-page:not([hidden]) textarea[aria-label="Judgment rationale"]',
+          );
+          if (!field?.getClientRects().length) return;
+          observer.disconnect();
+          field.focus();
+          field.setSelectionRange(5, 13);
+          field.dataset.entered = "yes";
+        });
+        observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+      });
+      await openTask(page);
+      await expect(rationale).toHaveAttribute("data-entered", "yes");
+      const focus = await rationale.evaluate(async (field) => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const active = document.activeElement;
+        return active === field
+          ? [
+              (field as HTMLTextAreaElement).selectionStart,
+              (field as HTMLTextAreaElement).selectionEnd,
+            ]
+          : active?.className;
+      });
+      expect(focus).toEqual([5, 13]);
       await panel.getByRole("button", { name: "Save candidate judgment", exact: true }).click();
       await expect(detail).toContainText("1 of 1 candidates accounted");
       await expect(

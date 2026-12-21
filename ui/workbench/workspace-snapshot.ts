@@ -6,6 +6,7 @@ import type {
   SchemaObject,
 } from "../../src/core/model.ts";
 import type { ProjectSnapshot } from "../../src/core/project-snapshot.ts";
+import { primaryField } from "./authoring-fields.ts";
 import { statementText } from "../statement-text.ts";
 
 export type WorkspaceEntity = Entity & { key: string; title: string; statement: string };
@@ -32,10 +33,17 @@ export function projectWorkspace(
 ) {
   const names = new Map(snapshot.entities.map((entity) => [entity.id, entity.key ?? entity.id]));
   const historicalNames = new Map(names);
+  function primaryText(value: Entity) {
+    const key = primaryField(snapshot.schema?.entityTypes[value.type]?.fields ?? {});
+    const text = key && value.fields[key];
+    return typeof text === "string" && text.trim() ? text : undefined;
+  }
   const entity = (value: Entity) => ({
     ...value,
     key: value.key ?? value.id,
-    title: String(value.fields.title ?? value.resource?.label ?? value.key ?? value.id),
+    title: String(
+      value.fields.title ?? value.resource?.label ?? primaryText(value) ?? value.key ?? value.id,
+    ),
     statement: statementText(value),
   });
   const link = (value: Relationship, labels: Map<string, string>): WorkspaceRelationship => ({

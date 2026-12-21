@@ -150,6 +150,18 @@ Start with Norman/Cooper/Torres for current UX uncertainty. Use Brooks/Parnas/Ma
 
 [Architecture](../architecture.md) owns implemented contracts, [UX planning](ux-plan.md) owns interface decisions and [checkpoint](../checkpoint.md) owns progress/check results. Scope future work from concrete tasks, evidence and the current owner request; candidate stories and historical concepts are not an approved backlog. Use [Contributing](../../CONTRIBUTING.md) for repository checks.
 
+## Selecting the next authoring experiment
+
+This is a decision sequence, not delivery status or an approved backlog. Use the [walkthrough](user-journeys.md#comparative-walkthrough), [interaction alternatives](ux-plan.md#authoring-comparison) and [ownership audit](../reference/architecture/workspace.md#authoring-and-change-boundaries-under-review) together. Keep per-run notes local and record actual work selection in the private register when available.
+
+1. **Isolate field compatibility first.** The [probe](../checkpoint.md#authoring-compatibility-check) justifies a narrow candidate: create one ordinary record through Matrix quick-create with a required text field not named title or statement. Use the [browser regressions](../../test/schema-authoring-browser.spec.ts) to compare saved native fields after reopen with the headless contract. Include the existing Engineering shortcut, missing input, schema change while typing, cancellation and uncertain save. No new perspective or database change. If the path is unavailable earlier, address that blocker first.
+2. **Choose the authoring surface.** Compare current work with A and B on equivalent tasks. If a new collection is justified, start with one type, one revision-pinned page, keyboard row editing and return from Graph by ID. Test rename/key reuse, stale responses, unlinked rows and focus restoration. Keep the existing path usable until parity; drop the experiment if it adds transitions without improving completion.
+3. **Separate volume from connectivity.** If repeated saves dominate, test a bounded multi-row field edit before paste, then malformed input, concurrent edits, atomic rollback and lost response. If identifying targets dominates, test one inline connection first, including required relationship fields, existing shared targets and parallel-link identity. Neither depends on implementing the other.
+4. **Expand scope only when needed.** For repeated gap questions, reuse a scoped query and prove complete versus partial results before saving a recipe. For proposed changes, compare one unsaved difference against recorded paths first. Require a zero-write check on discard. Only pursue multi-edit projection if the engineer needs to reason about changes together.
+5. **Verify the handoff.** A second reader must distinguish recorded outcome, applicability, outstanding action and authority. If the problem is comprehension, change the summary before adding another workflow. Retain exact evidence and the dedicated controlled pages.
+
+For each candidate, preserve a working route back to the current behavior. Do not retire a path because its replacement passes a happy-path test. Require the existing technical gates plus a separate account of task evidence, limitations and the decision to keep, revise or stop.
+
 ## Validation milestones
 
 **Vision-derived proof obligations, not a delivery schedule or feature authorization.** Choose work using owner priorities, evidence and the checkpoint.

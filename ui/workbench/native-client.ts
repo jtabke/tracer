@@ -108,7 +108,9 @@ export type ViewRequest = {
   history?: boolean;
   limit: number;
   focusId?: string;
-  scope: "opening" | "catalog" | "project" | "matrix";
+  collection?: import("../../src/core/collection.ts").CollectionScope;
+  scope: "opening" | "catalog" | "project" | "matrix" | "table" | "focus";
+  after?: string;
   entityTypes: string[];
   linkTypes: string[];
 };
@@ -130,11 +132,65 @@ async function catalogPopulation(
   }
   return { entities: page.entities, relationships };
 }
-async function viewPopulation(base: ProjectSnapshot, request: ViewRequest): Promise<PageSet> {
+async function tablePopulation(base: PageSet, request: ViewRequest) {
+  const page = await read("/api/workspace-page", {
+    revision: request.revision,
+    kind: "entity",
+    type: request.entityTypes[0],
+    after: request.after,
+    collection: request.collection,
+  });
+  const entities = new Map(base.entities.map((item) => [item.id, item]));
+  // Keep the current subject available to the inspector, never count it as a page member.
+  const selected = projectSnapshot.entities.find((item) => item.id === request.focusId);
+  if (selected && projectSnapshot.projectRevision === request.revision)
+    entities.set(selected.id, selected);
+  for (const item of page.entities) entities.set(item.id, item);
+  return {
+    entities: [...entities.values()],
+    relationships: base.relationships,
+    tablePage: { ids: page.entities.map((item) => item.id), nextAfter: page.nextAfter },
+  };
+}
+async function focusPopulation(base: ProjectSnapshot, request: ViewRequest) {
+  const window = await read("/api/workspace-window", {
+    ids: request.focusId ? [request.focusId] : [],
+  });
+  checkHead(window.projectRevision, request.revision);
+  return {
+    entities: [
+      ...new Map([...base.entities, ...window.entities].map((item) => [item.id, item])).values(),
+    ],
+    relationships: [
+      ...new Map(
+        [...base.relationships, ...window.relationships].map((item) => [item.id, item]),
+      ).values(),
+    ],
+  };
+}
+async function viewPopulation(
+  base: ProjectSnapshot,
+  request: ViewRequest,
+): Promise<PageSet & Pick<WorkspaceData, "tablePage">> {
   const { revision, scope } = request,
     current = revision === base.projectRevision;
+  if (current && request.collection) {
+    const context = await viewPopulation(base, {
+      ...request,
+      scope: scope === "table" ? "opening" : scope,
+      collection: undefined,
+    });
+    return tablePopulation(context, request);
+  }
   if (current && (opening.projectWide || scope === "opening")) return base;
+  if (current && scope === "table") return tablePopulation(base, request);
+  if (current && scope === "focus") return focusPopulation(base, request);
   if (current && scope === "catalog") return catalogPopulation(base, revision, request.focusId);
+  return typedPopulation(base, request);
+}
+async function typedPopulation(base: ProjectSnapshot, request: ViewRequest) {
+  const { revision, scope } = request,
+    current = revision === base.projectRevision;
   const types = (values: string[]) =>
     scope === "matrix" && current ? [...new Set(values)] : [undefined];
   const sets = await Promise.all([
@@ -185,7 +241,8 @@ export async function readView(request: ViewRequest) {
   checkHead(await read("/api/workspace-clock", {}), head);
   if (base !== windowSnapshot) throw new Error("Superseded workspace read");
   const snapshot = {
-    ...population,
+    entities: population.entities,
+    relationships: population.relationships,
     projectRevision: head,
     schema: event ? event.schema : base.schema,
   };
@@ -201,6 +258,7 @@ export async function readView(request: ViewRequest) {
         : start.changesets,
     ),
     trace: start.trace,
+    tablePage: population.tablePage,
     modelRevision: request.revision,
     partial: request.revision === head && !start.projectWide && request.scope !== "project",
     projectWide: request.scope === "project" || start.projectWide,
@@ -212,9 +270,17 @@ export async function readView(request: ViewRequest) {
 export function installView(snapshot: ProjectSnapshot) {
   projectSnapshot = snapshot;
 }
-export async function save(expectedSchemaVersion: number, operations: Operation[]) {
+export async function save(
+  expectedSchemaVersion: number,
+  operations: Operation[],
+  basis?: { expectedProjectRevision: number; expectedEvidenceRevision: number },
+) {
   lastError = undefined;
-  const result = await mutations.run("/api/changesets", { expectedSchemaVersion, operations });
+  const result = await mutations.run("/api/changesets", {
+    expectedSchemaVersion,
+    operations,
+    ...basis,
+  });
   if (!result)
     throw (
       lastError ?? new Error("A save is pending. Inspect its outcome before making another change.")

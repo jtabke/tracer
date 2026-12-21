@@ -56,6 +56,7 @@ GET query parameters below mark required values with `*`. Encodings: text, canon
 | GET | `/api/project-export` | — |
 | GET | `/api/project-snapshot` | — |
 | GET | `/api/projects` | — |
+| GET | `/api/proposal-context` | `id`* (text), `field`* (text), `trace` (json), `expectedVersion`* (integer), `expectedSchemaVersion`* (integer), `expectedProjectRevision`* (integer) |
 | GET | `/api/receipt` | `receiptId`* (text) |
 | GET | `/api/reference` | `id`* (text) |
 | GET | `/api/relationships` | `after` (text), `limit` (integer), `type` (text), `source` (text), `target` (text), `incident` (text) |
@@ -73,7 +74,9 @@ GET query parameters below mark required values with `*`. Encodings: text, canon
 | GET | `/api/working-context` | `query`* (json) |
 | GET | `/api/workspace-clock` | — |
 | GET | `/api/workspace-event` | `head`* (integer), `revision`* (integer), `subject` (text), `before` (integer), `limit` (integer) |
-| GET | `/api/workspace-page` | `revision`* (integer), `kind`* (text), `type` (text), `after` (text) |
+| GET | `/api/workspace-incoming` | `revision`* (integer), `targets`* (csv), `type`* (text), `after` (text) |
+| GET | `/api/workspace-outgoing` | `revision`* (integer), `sources`* (csv), `type`* (text), `after` (text) |
+| GET | `/api/workspace-page` | `revision`* (integer), `kind`* (text), `collection` (json), `type` (text), `after` (text) |
 | GET | `/api/workspace-window` | `keys` (json), `ids` (csv) |
 | POST | `/api/baselines` | `id`, `name`, `expectedProjectRevision`, `projectRevision` |
 | POST | `/api/change-assessments/close` | `commandId`, `assessmentId`, `openingCommandId`, `expectedSchemaVersion`, `expectedProjectRevision`, `expectedEvidenceRevision`, `expectedAssessmentVersion`, `reason` |
@@ -81,7 +84,7 @@ GET query parameters below mark required values with `*`. Encodings: text, canon
 | POST | `/api/change-assessments/open` | `commandId`, `assessmentId`, `title`, `purpose`, `model`, `query`, `additionalFields`, `expectedSchemaVersion`, `expectedProjectRevision`, `expectedEvidenceRevision` |
 | POST | `/api/change-assessments/refresh` | `commandId`, `assessmentId`, `openingCommandId`, `expectedSchemaVersion`, `expectedProjectRevision`, `expectedEvidenceRevision`, `expectedAssessmentVersion`, `reason` |
 | POST | `/api/change-assessments/reopen` | `commandId`, `assessmentId`, `openingCommandId`, `expectedSchemaVersion`, `expectedProjectRevision`, `expectedEvidenceRevision`, `expectedAssessmentVersion`, `reason` |
-| POST | `/api/changesets` | `commandId`, `expectedSchemaVersion`, `expectedProjectRevision`, `operations` |
+| POST | `/api/changesets` | `commandId`, `expectedSchemaVersion`, `expectedProjectRevision`, `expectedEvidenceRevision`, `operations` |
 | POST | `/api/configuration-captures` | `id`, `name`, `subjectId`, `expectedSubjectVersion`, `expectedSchemaVersion`, `expectedProjectRevision`, `expectedEvidenceRevision`, `members`, `relationships`, `content`, `scope` |
 | POST | `/api/configurations` | `name`, `subjectId`, `expectedSubjectVersion`, `members`, `relationships` |
 | POST | `/api/coverage-expectations` | `expectations`, `expectedSchemaVersion` |

@@ -31,7 +31,10 @@ function fixture(overrides: Partial<Options> = {}) {
       flush: () => calls.push("flush"),
     },
     rememberDraft: () => calls.push(["draft", state.selected, state.editing]),
-    beginDraft: () => calls.push("begin"),
+    beginDraft: () => {
+      calls.push("begin");
+      return true;
+    },
     render: () => calls.push("render"),
     notify: (message) => calls.push(message),
     panelMode: () => "docked",
@@ -70,8 +73,8 @@ test("selection captures the previous draft before changing identity and preserv
     row: 0,
     column: 0,
     key: "A",
-    title: "attempted title",
-    statement: "original statement",
+    type: "item",
+    changes: { title: "attempted title", statement: "original statement" },
     version: 2,
     fields: {},
   };

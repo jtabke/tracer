@@ -10,8 +10,10 @@ import {
 import { requiredField } from "./authoring-policy.ts";
 import type { EditingContext, EditingRecord } from "./editing-context.ts";
 
-export function createArtifactEditor(context: EditingContext) {
-  const { app, state, native, notify, render, commit } = context;
+import { propertyUpdate, changedProperties } from "./property-update.ts";
+import type { PropertyEditor } from "./property-edits.ts";
+export function createArtifactEditor(context: EditingContext, properties: PropertyEditor) {
+  const { app, state, native, notify, render } = context;
   function rememberDraft() {
     const draft = state.drafts.get(state.selected) ?? {};
     const inline = app.querySelector<HTMLTextAreaElement>("#inline-value");
@@ -29,12 +31,15 @@ export function createArtifactEditor(context: EditingContext) {
   function beginDraft() {
     const record = context.model().records.get(state.selected);
     if (!record || state.revision !== context.head()) return false;
+    if (record.id && !properties.available(record.id)) return false;
     notify("");
     if (!state.drafts.has(state.selected))
       state.drafts.set(state.selected, {
         title: record.title,
         statement: record.statement,
         acceptance: String(record.fields.acceptance ?? ""),
+        expectedId: record.id,
+        schemaVersion: context.schema().version,
         expectedVersion: record.version,
         expectedLocal: record.localGeneration ?? 0,
       });
@@ -56,6 +61,8 @@ export function createArtifactEditor(context: EditingContext) {
   }
   function validateArtifactDraft(record: EditingRecord, draft: TextDraft) {
     if (
+      draft.expectedId !== record.id ||
+      draft.schemaVersion !== context.schema().version ||
       draft.expectedVersion !== record.version ||
       draft.expectedLocal !== (record.localGeneration ?? 0)
     ) {
@@ -97,7 +104,7 @@ export function createArtifactEditor(context: EditingContext) {
     app.querySelector<HTMLElement>(`.inspector ${selector}`)?.focus({ preventScroll: true });
   }
 
-  async function applyDraft(field: TextField | null = null) {
+  async function applyDraft(field: TextField | null = null, preview = false) {
     rememberDraft();
     const record = context.model().records.get(state.selected),
       draft = state.drafts.get(state.selected);
@@ -111,7 +118,8 @@ export function createArtifactEditor(context: EditingContext) {
       return;
     }
     const fields = artifactDraftFields(record, draft, field);
-    if (JSON.stringify(fields) === JSON.stringify(record.fields)) {
+    if (preview && native) return review(record, draft, field, fields);
+    if (!changedProperties(record.fields, fields).length) {
       finishArtifactEdit(record, draft, field);
       notify("No changes to save.");
       render();
@@ -122,6 +130,14 @@ export function createArtifactEditor(context: EditingContext) {
       ? await saveNativeDraft(record, draft, fields)
       : saveLocalDraft(record, fields);
     if (!confirmed) return;
+    complete(record, draft, field, confirmed);
+  }
+  function complete(
+    record: EditingRecord,
+    draft: TextDraft,
+    field: TextField | null,
+    confirmed: EditingRecord,
+  ) {
     context.refreshModel();
     finishArtifactEdit(record, draft, field, confirmed);
     notify(
@@ -133,21 +149,44 @@ export function createArtifactEditor(context: EditingContext) {
     focusArtifactControl(field);
   }
   async function saveNativeDraft(record: EditingRecord, draft: TextDraft, fields: Fields) {
-    const result = await commit([
-      {
-        op: "entity.update",
-        id: record.id!,
-        expectedVersion: draft.expectedVersion!,
-        input: { fields },
-      },
-    ]);
-    if (!result) return null;
+    const result = await properties.commit(
+      [propertyUpdate({ ...record, id: record.id! }, fields)],
+      null,
+      draft.schemaVersion,
+    );
+    return result ? confirmedRecord(record, fields, result.results[0].version) : null;
+  }
+  function review(
+    record: EditingRecord,
+    draft: TextDraft,
+    field: TextField | null,
+    fields: Fields,
+  ) {
+    if (!record.id) return;
+    try {
+      properties.preview({ ...record, id: record.id }, draft.schemaVersion!, fields, (result) => {
+        if (result)
+          complete(
+            record,
+            draft,
+            field,
+            confirmedRecord(record, fields, result.results[0].version),
+          );
+        else if (field) cancelInlineAction();
+        else cancelEditAction();
+      });
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error));
+      render();
+    }
+  }
+  function confirmedRecord(record: EditingRecord, fields: Fields, version: number) {
     return {
       ...record,
       fields,
       title: String(fields.title ?? record.title),
       statement: String(fields.statement ?? record.statement),
-      version: result.results[0].version,
+      version,
     };
   }
   function saveLocalDraft(record: EditingRecord, fields: Fields) {

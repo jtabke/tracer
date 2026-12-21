@@ -8,7 +8,8 @@ No packaged release has been published. `0.1.0` identifies the current source pr
 
 - Starter-first project setup with editable Engineering/Software/Custom choices, a readable model preview and persistent workspace navigation.
 
-- A shared Graph / Matrix / History engineering workspace with native history and retained investigation context.
+- Compact editable Table with record-type and saved collection shortcuts, identifier ordering, optional wrapped text and keyboard entry of consecutive records.
+- A shared Graph / Table / Matrix / History engineering workspace with native history and retained investigation context.
 - Exact configuration comparisons, controlled change assessments and requirement Verification over shared application contracts.
 - Readable retained assessment pages with draft preservation and inspectable exact identities.
 - Selected feature screenshots, focused user/reference documentation and reproducible contributor checks.

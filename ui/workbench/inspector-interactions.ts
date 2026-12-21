@@ -1,3 +1,4 @@
+import { saveShortcut } from "./authoring-policy.ts";
 type EditorCallbacks = {
   save(field: string | null): void;
   cancel(inline: boolean): void;
@@ -43,6 +44,8 @@ export function createInspectorInteractions(app: HTMLElement) {
     panel?.querySelector<HTMLButtonElement>('[data-action="close-inspector"]')?.focus();
   }
   function busy(locked: boolean, saving = false) {
+    const preview = app.querySelector<HTMLButtonElement>('[data-action="preview-edit"]');
+    if (preview) preview.disabled = locked;
     app
       .querySelectorAll<HTMLButtonElement>(
         '[data-action="cancel-edit"], [data-action="cancel-inline"]',
@@ -95,8 +98,4 @@ export function createInspectorInteractions(app: HTMLElement) {
     busy(callbacks.locked(), callbacks.saving());
   }
   return { capture, restore, focusDrawer, busy, bind };
-}
-
-function saveShortcut(event: KeyboardEvent) {
-  return event.key === "Enter" && (event.metaKey || event.ctrlKey);
 }

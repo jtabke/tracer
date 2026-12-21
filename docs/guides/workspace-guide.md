@@ -76,9 +76,9 @@ A different whole-file hash does not prove that section 4.2 changed, and an unch
 
 ### Reuse information across views and milestones
 
-Graph, Matrix, History and evidence views project the same identities and links. A different presentation does not create another engineering model or infer an evidence dependency. Structural coverage means qualifying connections exist; it does not mean the requirement passed a test.
+Graph, Table, Matrix, History and evidence views project the same identities and links. A different presentation does not create another engineering model or infer an evidence dependency. Structural coverage means qualifying connections exist; it does not mean the requirement passed a test.
 
-A **configuration** captures explicitly selected native member and relationship revisions, observed-content selections and declared scope/context. Older native-only captures retain their original omissions; omitted topology or content stays unknown. A **baseline** captures a committed native project state, including schema and topology. Neither retains external file bytes or proves release readiness. A named **Matrix configuration** is instead a saved presentation recipe for row/path/search choices. It does not pin the engineering versions shown.
+A **configuration** captures explicitly selected native member and relationship revisions, observed-content selections and declared scope/context. Older native-only captures retain their original omissions; omitted topology or content stays unknown. A **baseline** captures a committed native project state, including schema and topology. Neither retains external file bytes or proves release readiness. Named **Table collections** and **Matrix configurations** are instead saved presentation recipes. Neither pins the engineering versions shown.
 
 For implementation contracts, see [primitive contracts for extension](../architecture.md#primitive-contracts-for-extension). For exact source/state selectors, receipt inputs and commands, use the [developer reference](../reference/developer-reference.md#local-resources-and-contextual-references).
 
@@ -86,7 +86,7 @@ For implementation contracts, see [primitive contracts for extension](../archite
 
 The desktop sidebar opens **Workspace**, **Next work**, **Configurations**,
 **Verification** and **Change assessments** directly. **Model**, **Documentation**
-and **Project settings** sit below. Graph, Matrix and History remain perspectives
+and **Project settings** sit below. Graph, Table, Matrix and History remain perspectives
 on the same selected record and revision.
 
 At 760px and below, **Open navigation** (☰) opens the same destinations in a side
@@ -192,9 +192,90 @@ Returning to the map retains the task and its tab-local drafts. Reload preserves
 
 Assessment names and candidates are discovered from the loaded project snapshot; searches disclose their display bounds. Server validation establishes controlled opening, judgment ownership and completion. The UI does not infer those guarantees from a record type, JSON field, graph link or authored status. See [application contracts](../architecture.md) for exact semantics and limits.
 
+## Table
+
+Open **Table** in the workspace or use `?view=table`. Choose a type to see one row per record, including records without connections. **Columns** shows or hides declared fields without changing the model. Filter by identifier or field value, including hidden values. Use **Previous** and **Next** to move through 50-row pages. When the footer identifies a batch, filtering only covers that batch (up to 1,000 records). A blank result does not imply absence elsewhere.
+
+- At the latest revision, choose **Record types** in the sidebar (on phones, **Open navigation**) or use the **Type** selector. Identifiers with the same prefix sort by their trailing number, so F-2 precedes F-10. A saved property sort takes precedence. **Wrap text** expands compact cell previews; open the editor for the full value. Wrapping is temporary, not part of a saved collection.
+- During **Add row**, press **Ctrl/⌘ Shift Enter** to save and start another row. Each save is a separate change.
+- Click an identifier to select the record. Switch to **Graph** to inspect it, then return to **Table**. An explicitly selected record outside the displayed page can appear separately, labeled **Outside page**.
+- Click a property to edit it, or use arrows and Tab to move between cells and **Enter** or **F2** to edit. **Ctrl/⌘ Enter** saves; **Esc** cancels. Enter alone saves single-line fields. Only the current cell is submitted; other fields are preserved. While editing, the draft actions replace the collection toolbar. **Save & edit below** (Ctrl/⌘ Shift Enter) continues in the same property on the next displayed record. With an unchanged value it skips the write. It does not cross page boundaries.
+- Use **Add row** to create a record of the selected type. Check the suggested identifier, which is based on loaded records. **Save and add another** records one row at a time and prepares the next. A rejected identifier or invalid value leaves the proposal available for correction.
+- A dot on **Table** marks a pending edit while you inspect Graph, Matrix or History. Return to Table to resume the field and its text selection. Historical revisions are read-only; return to latest to continue. Nothing restores draft contents automatically on reload.
+
+### Preview a proposed change
+
+Choose **Preview change** while editing an existing record in **Table**, the **Matrix** record editor or the **inspector**. In Matrix, edit the record itself, not its connection. In the inspector, previewing a single inline field leaves other pending fields separate. If you change multiple properties in the full editor, preview opens [grouped review](#review-related-changes-together). The preview highlights the difference between the recorded version and the unsaved value, using the same field conversion as Save. It does not create a record, run a test or record an assessment.
+
+Keep one pending property edit per record across these editors. If the selected record already has an edit elsewhere, use **Resume Table edit**, **Resume Matrix edit** or **Resume Inspector edit** to return to its editor. The other perspectives still show recorded data. Finish or cancel the original edit before starting a competing one. A range containing a conflicting record is rejected as a whole.
+
+- **Connected records to check** shows up to 25 direct connections in either direction. Open a path to see the other record and the exact relationship properties. A connection gives you a reason to inspect a record, not proof that it needs to change.
+- **Follow two steps** lets you choose a relationship type and direction for each step. Choose **Trace paths**. Open the first row of a branch to inspect the intermediate record and its incoming or outgoing connection. Open a longer path to inspect the second connection and endpoint. The arrows follow stored relationships, even when you trace backwards. The preview shows up to ten matching connections per record at each step and flags omitted connections. Returns to an earlier record stop the path.
+- **Captured inputs to check** shows up to five receipts that declared this record as an input. Expand a result to see **Captured**, **Current** and **Proposed** for the edited property. Both comparisons use the captured value as their starting point. Check the other declared properties that differ and the reasons for the recorded input status. Restoring a value does not restore a record version or prove that the result still applies. If the declaration covers external content or excludes the edited property, the preview explains that instead of comparing unrelated values.
+- **Back to edit** retains the proposal. **Discard proposal** cancels it. **Apply change** saves only the reviewed record. If the project or evidence changed since preview, check the latest state and preview again. A failed read does not mean there are no connections or receipts.
+
+For example, in Aster, propose changing PRS-02’s temperature range from 10–40 °C to 5–45 °C without altering ±3 mmHg. Inspect the allocation in SYS-02 and the recorded input to RUN-01. To follow the allocations, select outgoing **Decomposes Into** for both steps. Four paths reach three component requirements: CMP-01 appears through both SYS-01 and SYS-02. It is one record, not two proposed edits. Its captured statement describes 15–35 °C. It does not establish actual test temperatures or performance over the proposed range. Decide separately whether an allocation, evaluation or formal change assessment needs follow-up.
+
+Preview is optional. Direct **Save** is still available for routine edits, with record and schema version guards. For a paste or fill, **Review** opens the grouped workflow directly.
+
+### Review related changes together
+
+1. In a property preview with connections, choose **Review related changes**. Alternatively, start with **Review** after a paste or fill. The table lists every proposed difference, including changes to records outside the original Table page.
+2. Select a **Related record**, choose **Edit related record**, change its properties and choose **Include in proposal**. Repeat from any included record. For Aster, start with PRS-02, include an edit to SYS-02, then include CMP-01. Each record can be included only once, even if several paths lead to it.
+3. Inspect the connections marked **Both included**. Expand **Connections outside the proposal** for other records to investigate. This is a bounded direct lookup, not an exhaustive analysis. A shared result indicates that the same receipt declared more than one included input. Expand each input record to compare its properties with capture.
+4. Use **Undo last related edit** to remove additions in reverse order. **Back to Table**, **Back to Matrix** or **Back to Inspector** keeps the original editor draft, but asks before dropping related edits. Nothing is saved until you choose **Apply changes**. Closing or reloading the tab does not preserve the proposal.
+5. **Apply changes** saves the listed property changes in one revision. It does not edit relationships, execute tests or approve results. A stale record, schema, project or evidence revision rejects the entire group. If evidence alone changed, choose **Refresh review** and check the new context before applying again. If a response is lost, inspect the original command rather than submitting it again.
+
+Review includes up to 51 records and 500 property differences. Each included record contributes up to 25 direct connections and five matching receipts; the review flags partial results. If a context read fails, retry it or reduce the proposal. A failed read cannot be treated as an empty result.
+
+### Pause and resume a property draft
+
+1. For an existing record, choose **Preview change → Download draft**. For a paste, fill or related edits, choose **Download draft** in the combined review. Finish including the current related edit first. The file is plain JSON containing record identities, changed property names and proposed values, including removals. Keep it private. Downloading does not save records.
+2. After reopening the same project, choose **Open draft…** in the Table footer. Tracer checks the project, revision, schema and record versions. It reads current evidence and shows the differences without applying them. If the project advanced, keep the file for manual comparison; Tracer will not silently rebase or replay it.
+3. Select a **Draft record** and choose **Revise draft record** to continue editing. Choose **Include in proposal** to review your revision. Download a new copy to keep these changes outside the tab. The original file is not updated automatically.
+4. Inspect every difference before choosing **Apply changes**. A draft is editable text, not proof of authorship or approval. If a save outcome is uncertain, inspect that command first; do not use a draft as a retry.
+
+Draft files are for proposed changes to existing record properties only. They do not preserve new rows, link edits, undo history, engineering judgments or the layout of the Table. Use a collection for layout and filters.
+
+### Save and reopen a collection
+
+A collection is a named way to see **current records**, not a copy of them. For example, choose Aster’s component requirements, show incoming parents, and move Owner earlier to compare assignments.
+
+1. Use **Columns** to show or hide fields, move a field earlier with **←**, and choose incoming and outgoing links.
+2. Open **Collections…** to set one project-wide field filter and one sort. Numbers support equality, **At least** and **At most**. Text supports exact equality and case-sensitive **Contains**. Booleans support equality. Sorting places missing values last. JSON is available for display and editing, not field filtering or sorting.
+3. Choose **Apply to Table** to try the settings, or enter a name and **Save as new**. **Update collection** changes the active recipe, including its name. A modified recipe is not saved automatically.
+4. To switch, choose the collection directly from the workspace sidebar or navigation drawer, or choose a **Saved collection** and **Open**. Finish a Table edit or cell selection before switching. **Reset collection** returns to the type’s default layout. **Delete** removes the selected recipe, not any records.
+
+The typed filter and sort run **before** paging. The quick text filter runs **within** each batch, after the typed filter. Both are saved along with the record type, visible property order and link choices. The workspace remembers the active collection ID on reload; a fresh browser can open the collection from the project. Current rows may differ from the previous session. Recipes do not store drafts, selected ranges or historical snapshots. Collections and other saved views share the project’s 50-view limit.
+
+### Paste and fill down
+
+Use **Select cells** to edit several existing records together. First choose the type, filter, page and visible properties. In selection mode, only visible property columns count. Identifiers, hidden fields and connections are not paste targets.
+
+1. Click the top-left property cell, or drag, Shift-click or use Shift+arrows to select a rectangle. You can also paste directly onto a property button focused by keyboard navigation. Pasting inside an open field editor is ordinary text entry instead.
+2. Paste tab-separated values **without a header**. A block expands from one cell or must match the selected rectangle. One value fills the selection. **Fill down** (Ctrl/⌘ D) copies each selected column’s top value, including pending edits, to the rows below.
+3. Check the underlined pending cells. **Undo** and **Redo** (Ctrl/⌘ Z and Ctrl/⌘ Shift+Z) cover the last 20 pending actions. **Review** shows the original and proposed values for each changed field. Close the review to continue editing or use **Discard changes** to abandon the proposal.
+4. **Apply changes** records all changed rows in one changeset. If any version conflicts, none of the rows are updated. If a response is lost, inspect the saved result before deciding what to do. Undo does not reverse a recorded changeset.
+
+Use decimal numbers, true/false and valid JSON. Empty cells clear optional fields; required fields cannot be cleared. Formulas are not evaluated. A malformed or out-of-bounds paste leaves earlier pending changes intact. Work on one displayed page, up to 500 cells per paste or fill and 500 pending changes, 512 KiB of clipboard text and 900 KiB of proposed record fields. Pending changes are tab-local, not restored on reload. To add new records from a file, use **Import CSV** instead.
+
+### Inspect and edit connections
+
+At the latest revision, open **Columns** and choose one type each for **Incoming links** and **Outgoing links**. You can show both or hide either. Incoming links point from the displayed source to this row. Outgoing links point from this row to the displayed target. For example, Aster’s component requirements show **Parents ← Decomposes into** by default. Each button represents one connection. Two buttons with the same identifier can represent different connections. **More…** loads the next five connections for that row. **Links unavailable** means the read failed, not that the row has no matches.
+
+While editing CMP-01’s owner, click SYS-01 or SYS-02 to read its statement, or press **Alt+Enter** in a property cell to focus the row’s first link and Tab between links. The dialog shows the connected record’s fields, the direction, the exact connection ID and its properties. Close it to resume the edit. Inspection does not change the selected record or save the draft. The filter searches record values, not linked records.
+
+Finish or cancel a pending property edit before changing connections.
+
+- **Connect an existing record:** choose **+ Connect** in the appropriate cell. Choose the other record’s type, search and select a match. Check the source → relationship → target line, fill any required connection properties, then choose **Connect**. Search can find records outside this Table batch.
+- **Create and connect:** choose **Create new** instead of **Find existing**. Enter the identifier and record fields, then the connection properties. **Create and connect** saves both in one revision or neither. A rejected save retains the proposal in the dialog.
+- **Edit connection properties:** open the specific connection, check its ID, then choose **Edit connection properties** and **Save connection**. This does not replace either endpoint. Reference-qualified connections remain read-only here; use References for their separate workflow.
+
+For relationship paths use **Matrix**. Connection edits are separate from grouped property changes.
+
 ## Graph, Matrix and History
 
-The normal launch opens **Graph**. Search for an artifact, use **Matrix** for title-first creation and direct connections, then edit a statement and open **History** to read its saved diff. **Explore potential impact** follows exact recorded paths; connectivity alone does not establish an assessed effect.
+The normal launch opens **Graph**. Search for an artifact, use **Matrix** for quick creation and direct connections, then edit a field and open **History** to read its saved diff. **Explore potential impact** follows exact recorded paths; connectivity alone does not establish an assessed effect.
 
 For a project without seeded evidence, open **Project settings → Advanced → Evaluation records → Record native-input receipt**. Choose the output, write the actual outcome and declare the exact input items and field scope. Historical native versions and configuration pins are available when needed. Record the receipt before changing an input, then return to that input and choose **Review changed evidence**. Compare the captured and current values, select **Review receipt**, choose a decision and record its rationale. The receipt, freshness comparison and review remain separate facts.
 
@@ -207,6 +288,10 @@ Reload recovers selection, graph positions, Matrix settings, revision and invest
 ![Tracer workbench Graph showing the changed Aster requirement, recorded dependency paths and artifact inspector.](../images/aster-workbench-graph.png)
 
 **Matrix — edit engineering information without leaving the traceability context.**
+
+Choose **New artifact** in the traceability Matrix. Enter the first field and press **Save**. If more required fields appear, complete them before saving. **More fields** shows the identifier and optional fields. For example, a conclusion with a required `text` field needs no `title` or `statement`. Double-click its cell to edit the declared fields; typing directly in the grid starts a quick edit of the primary text field.
+
+For a Boolean field, **Not set** is different from **false**. Enter JSON as a complete value, including quotes around JSON strings. Creating a new connected record and its relationship saves both together. The record and the relationship can each have their own properties.
 
 ![Tracer workbench Matrix with grouped requirement-to-verification paths and a floating statement editor.](../images/aster-workbench-matrix.png)
 

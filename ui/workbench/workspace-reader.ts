@@ -99,6 +99,7 @@ export function createWorkspaceReader(
       const local =
         intent.revision === base.modelRevision &&
         !intent.history &&
+        !intent.collection &&
         (base.projectWide || intent.scope === "opening");
       const key = local ? "initial" : JSON.stringify(intent);
       if (key === requested && pending) return pending;
@@ -123,7 +124,8 @@ export function createWorkspaceReader(
           native.installView(current);
           callbacks.replace(data);
           installed = key;
-          installedCurrent = intent.revision === base.modelRevision && !intent.history;
+          installedCurrent =
+            intent.revision === base.modelRevision && !intent.history && !intent.collection;
           pending = undefined;
           callbacks.busy(false);
           callbacks.ready();

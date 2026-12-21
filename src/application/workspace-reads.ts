@@ -5,12 +5,19 @@ import { queryShape, validatePageLimit } from "./native-query-support.ts";
 import { nativeTimeline } from "./temporal.ts";
 
 export type WindowQuery = { keys?: string[]; ids?: string[] };
+import {
+  collectionScope,
+  validateCollectionScope,
+  type CollectionScope,
+} from "../core/collection.ts";
 export type WorkspacePage = {
+  collection?: CollectionScope;
   revision: number;
   kind: "entity" | "relationship";
   type?: string;
   after?: string;
 };
+export type IncomingQuery = { revision: number; targets: string[]; type: string; after?: string };
 export type EventQuery = {
   head: number;
   revision: number;
@@ -97,12 +104,32 @@ export async function workspaceWindow(tx: Transaction, query: WindowQuery) {
   };
 }
 
-/** Every continuation names an immutable native revision, including when head moves mid-page. */
+async function scopedPage(tx: Transaction, query: WorkspacePage, head: number) {
+  ensure(
+    query.kind === "entity" && query.type,
+    "validation",
+    "Choose a record type for this collection",
+  );
+  ensure(query.revision === head, "conflict", "Project changed. Refresh the collection.");
+  const scope = collectionScope(query.collection);
+  const schema = await tx.get("schema", "project");
+  ensure(schema, "validation", "Missing project schema");
+  validateCollectionScope(schema, query.type, scope);
+  const offset = Number(query.after ?? 0);
+  ensure(
+    Number.isSafeInteger(offset) && offset >= 0 && String(offset) === (query.after ?? "0"),
+    "validation",
+    "Invalid collection continuation",
+  );
+  const page = await tx.collectionPage(query.type, scope, offset, 1000);
+  return { entities: page.items, relationships: [], nextAfter: page.nextAfter };
+}
+/** Plain pages support historical reads. Typed collections require the pinned current head. */
 export async function workspacePage(
   tx: Transaction,
   query: WorkspacePage,
 ): Promise<{ entities: Entity[]; relationships: Relationship[]; nextAfter?: string }> {
-  queryShape(query, ["revision", "kind", "type", "after"], "Invalid workspace page");
+  queryShape(query, ["revision", "kind", "type", "after", "collection"], "Invalid workspace page");
   const head = await tx.headRevision();
   ensure(
     (query.kind === "entity" || query.kind === "relationship") &&
@@ -116,6 +143,7 @@ export async function workspacePage(
     "validation",
     "Invalid workspace revision",
   );
+  if (query.collection !== undefined) return scopedPage(tx, query, head);
   const filters = { after: query.after, type: query.type, limit: 1000 };
   if (query.kind === "relationship") {
     const page = await tx.orderedRelationships(
@@ -133,6 +161,76 @@ export async function workspacePage(
     relationships: [],
     nextAfter: page.nextAfter,
   };
+}
+
+export type OutgoingQuery = Omit<IncomingQuery, "targets"> & { sources: string[] };
+export async function workspaceOutgoing(tx: Transaction, query: OutgoingQuery) {
+  queryShape(query, ["revision", "sources", "type", "after"], "Invalid outgoing lookup");
+  const { sources, ...rest } = query;
+  const rows = await connectionRows(tx, { ...rest, targets: sources }, "source");
+  return rows.map(({ id, entries, nextAfter }) => ({
+    source: id,
+    entries: entries.map(({ other, link }) => ({ target: other, link })),
+    nextAfter,
+  }));
+}
+
+/** Page by visible identity, not by whatever happens to be in the graph window. */
+export async function workspaceIncoming(tx: Transaction, query: IncomingQuery) {
+  queryShape(query, ["revision", "targets", "type", "after"], "Invalid incoming lookup");
+  const rows = await connectionRows(tx, query, "target");
+  return rows.map(({ id, entries, nextAfter }) => ({
+    target: id,
+    entries: entries.map(({ other, link }) => ({ source: other, link })),
+    nextAfter,
+  }));
+}
+async function connectionRows(tx: Transaction, query: IncomingQuery, side: "source" | "target") {
+  const { revision, targets: ids, type, after } = query;
+  const noun = side === "target" ? "target" : "source";
+  ensure(
+    Array.isArray(ids) &&
+      ids.length > 0 &&
+      ids.length <= 51 &&
+      ids.every((id) => typeof id === "string" && id.length > 0) &&
+      new Set(ids).size === ids.length,
+    "validation",
+    `Choose 1–51 distinct ${noun}s`,
+  );
+  ensure(
+    after === undefined || (ids.length === 1 && typeof after === "string"),
+    "validation",
+    `Continue one ${noun} at a time`,
+  );
+  ensure(
+    Number.isSafeInteger(revision) && revision >= 0,
+    "validation",
+    "Invalid workspace revision",
+  );
+  ensure(
+    (await tx.headRevision()) === revision,
+    "conflict",
+    "Project changed. Refresh before inspecting connections.",
+  );
+  const schema = await tx.get("schema", "project");
+  ensure(
+    schema && typeof type === "string" && Object.hasOwn(schema.relationshipTypes, type),
+    "validation",
+    "Unknown connection type",
+  );
+  const rows = [];
+  for (const id of ids) {
+    ensure(await tx.get("entity", id), "validation", `Unknown ${noun}`);
+    const page = await tx.query("relationship", { [side]: id, type, after, limit: 5 });
+    const entries = [];
+    for (const link of page.items as Relationship[]) {
+      const other = await tx.get("entity", side === "source" ? link.target : link.source);
+      ensure(other, "referential_integrity", "Missing connection endpoint");
+      entries.push({ other, link });
+    }
+    rows.push({ id, entries, nextAfter: page.nextAfter });
+  }
+  return rows;
 }
 
 async function eventVersions(tx: Transaction, at: number) {

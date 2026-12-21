@@ -1,4 +1,4 @@
-type Panel = "graph" | "matrix" | "history" | "task" | "settings" | "evidence";
+type Panel = "table" | "graph" | "matrix" | "history" | "task" | "settings" | "evidence";
 function element(tag: string, name: string) {
   const node = document.createElement(tag);
   node.className = name;

@@ -15,7 +15,8 @@ import {
 import { previewSchema } from "./schema-preview.ts";
 import type { SchemaPreviewInput } from "../core/schema-preview.ts";
 import { captureCommand } from "./native-command.ts";
-import { expectProjectRevision, expectVersion } from "./version-guard.ts";
+import { proposalContext, type ProposalQuery } from "./proposal-context.ts";
+import { expectReviewedState, expectVersion } from "./version-guard.ts";
 import { readNative } from "./native-read.ts";
 import type {
   CreateEntityCommand,
@@ -30,6 +31,10 @@ import type {
 } from "./commands.ts";
 import type { EntityQuery, RelationshipQuery, WorkingSetQuery } from "../core/model.ts";
 import {
+  workspaceOutgoing,
+  type OutgoingQuery,
+  workspaceIncoming,
+  type IncomingQuery,
   workspaceWindow,
   workspacePage,
   workspaceEvent,
@@ -240,8 +245,7 @@ export class Tracer {
         }
       }
       const schema = await projectSchema(tx, input.expectedSchemaVersion);
-      if (input.expectedProjectRevision !== undefined)
-        expectProjectRevision(await tx.headRevision(), input.expectedProjectRevision);
+      await expectReviewedState(tx, input);
       const result = await this.nativeBatch(tx, schema, input.operations, origin);
       if (input.commandId !== undefined)
         await tx.appendChangesetCommand(input.commandId, intent!, result);
@@ -669,6 +673,10 @@ export class Tracer {
   getGraph(query: GraphQuery): Promise<Graph> {
     return this.queries.getGraph(query);
   }
+  getProposalContext(input: ProposalQuery) {
+    const query = snapshotInput(input);
+    return this.repository.transaction((tx) => proposalContext(tx, query), { readOnly: true });
+  }
   getChangeImpact(query: ChangeImpactQuery): Promise<ChangeImpact> {
     return this.impact.get(query);
   }
@@ -702,6 +710,14 @@ export class Tracer {
   workspaceWindow(input: WindowQuery = {}) {
     const query = snapshotInput(input);
     return this.repository.transaction((tx) => workspaceWindow(tx, query), { readOnly: true });
+  }
+  workspaceOutgoing(input: OutgoingQuery) {
+    const query = snapshotInput(input);
+    return this.repository.transaction((tx) => workspaceOutgoing(tx, query), { readOnly: true });
+  }
+  workspaceIncoming(input: IncomingQuery) {
+    const query = snapshotInput(input);
+    return this.repository.transaction((tx) => workspaceIncoming(tx, query), { readOnly: true });
   }
   workspacePage(input: WorkspacePage) {
     const query = snapshotInput(input);

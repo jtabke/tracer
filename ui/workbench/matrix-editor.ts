@@ -1,7 +1,10 @@
+import type { Operation } from "../../src/application/commands.ts";
+import { changedProperties } from "./property-update.ts";
 import { createMatrixInput } from "./matrix-input.ts";
 import { locate, focusCell } from "./matrix-selection.ts";
 import { matrixProposal } from "./matrix-proposal.ts";
-import { requiredField, suggestedKey } from "./authoring-policy.ts";
+import { primaryField } from "./authoring-fields.ts";
+import { suggestedKey } from "./authoring-policy.ts";
 import { allowedTypes } from "./relationship-policy.ts";
 import { MAX_VISIBLE } from "./presentation.ts";
 import type { MatrixActions, MatrixDraft, MatrixEditorContext } from "./matrix-types.ts";
@@ -14,14 +17,13 @@ function beginRoot(get: () => MatrixEditorContext) {
     origin: document.activeElement?.matches("[data-grid-create-root]") ? "row" : "toolbar",
     type: state.matrixRootType,
     key: suggestedKey(model.records, state.matrixRootType),
-    title: "",
-    statement: "",
+    changes: {},
     schemaVersion: data.schema.version,
     id: crypto.randomUUID(),
   };
   get().render();
   get()
-    .app.querySelector<HTMLInputElement>('#matrix-cell-popover [name="title"]')
+    .app.querySelector<HTMLInputElement>("#matrix-cell-popover [data-record-field]")
     ?.focus({ preventScroll: true });
 }
 function beginEdit(
@@ -50,21 +52,24 @@ function beginEdit(
       : line.keys[column];
   const record = model.records.get(key ?? "");
   function captureArtifactDraft() {
-    if (!record) return;
+    if (!record || !get().properties.available(record.id)) return;
     state.matrixDraft = {
       kind: "artifact",
       row,
       column,
       key: record.key,
-      title: record.title,
-      statement: record.statement,
+      type: record.type,
+      changes: {},
       id: record.id,
       version: record.version,
       fields: { ...record.fields },
       schemaVersion: data.schema.version,
       quickTitle: seed !== null,
     };
-    if (seed !== null) state.matrixDraft.title = seed;
+    const definitions = data.schema.entityTypes[record.type]?.fields ?? {};
+    const primary = primaryField(definitions);
+    if (seed !== null && primary && definitions[primary].type === "string")
+      state.matrixDraft.changes = { [primary]: seed };
 
     return true;
   }
@@ -94,7 +99,8 @@ function beginEdit(
       targetKey: existing?.target ?? "",
       targetId: target?.id,
       targetVersion: target?.version,
-      scope: existing?.scope ?? "",
+      changes: {},
+      linkChanges: {},
       query: seed ?? "",
       id: existing?.id ?? crypto.randomUUID(),
       fields: { ...(existing?.fields ?? {}) },
@@ -107,11 +113,20 @@ function beginEdit(
     if (!captureArtifactDraft()) return;
   } else if (!captureRelationshipDraft()) return;
   get().render();
-  const input = get().app.querySelector<HTMLInputElement | HTMLTextAreaElement>(
-    "#matrix-cell-form input, #matrix-cell-form textarea",
+  focusEditor(get().app, seed);
+}
+
+function focusEditor(app: HTMLElement, seed: string | null) {
+  const input = app.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+    "#matrix-cell-form input, #matrix-cell-form textarea, #matrix-cell-form select",
   );
   input?.focus();
-  if (seed !== null) input?.setSelectionRange(seed.length, seed.length);
+  if (
+    seed !== null &&
+    (input instanceof HTMLTextAreaElement ||
+      (input instanceof HTMLInputElement && input.type === "text"))
+  )
+    input.setSelectionRange(seed.length, seed.length);
 }
 
 function expandRequiredDetails(
@@ -120,25 +135,47 @@ function expandRequiredDetails(
   get: () => MatrixEditorContext,
 ) {
   if (
-    (draft.kind === "root" || (draft.kind === "relationship" && draft.create)) &&
-    draft.title?.trim() &&
-    !draft.expanded &&
-    requiredField(
-      context.data.schema,
-      "entityTypes",
-      draft.kind === "root" ? draft.type : draft.targetType,
-      "statement",
-    ) &&
-    !draft.statement?.trim()
-  ) {
-    draft.expanded = true;
-    context.render();
-    get().app.querySelector<HTMLTextAreaElement>('[name="statement"]')?.focus();
+    draft.kind === "artifact" ||
+    draft.expanded ||
+    (draft.kind === "relationship" && !draft.create)
+  )
+    return false;
+  const type = draft.kind === "root" ? draft.type : draft.targetType;
+  const definitions = context.data.schema.entityTypes[type]?.fields ?? {};
+  const primary = primaryField(definitions);
+  const more = Object.entries(definitions).some(
+    ([name, field]) => field.required && name !== primary,
+  );
+  if (!more) return false;
+  draft.expanded = true;
+  context.render();
+  get().app.querySelector<HTMLElement>("#matrix-cell-popover :invalid:not(form)")?.focus();
+  return true;
+}
+function reviewArtifact(
+  get: () => MatrixEditorContext,
+  draft: Extract<MatrixDraft, { kind: "artifact" }>,
+  op: Operation,
+  preview: boolean,
+) {
+  if (op.op !== "entity.update") return false;
+  if (!changedProperties(draft.fields, op.input.fields).length && !preview) {
+    cancelGridEdit(get);
     return true;
   }
-  return false;
+  if (!preview) return false;
+  try {
+    get().properties.preview(draft, draft.schemaVersion, op.input.fields, (saved) => {
+      if (saved) finishSave(get, draft, draft.key);
+      else cancelGridEdit(get);
+    });
+  } catch (error) {
+    draft.error = error instanceof Error ? error.message : String(error);
+    get().render();
+  }
+  return true;
 }
-async function saveDraft(get: () => MatrixEditorContext, form: HTMLFormElement) {
+async function saveDraft(get: () => MatrixEditorContext, form: HTMLFormElement, preview = false) {
   const context = get(),
     { state } = context,
     draft = state.matrixDraft;
@@ -153,6 +190,7 @@ async function saveDraft(get: () => MatrixEditorContext, form: HTMLFormElement) 
     return;
   }
   const { operations, selected } = proposal;
+  if (draft.kind === "artifact" && reviewArtifact(get, draft, operations[0], preview)) return;
   const controls = [
     ...form.querySelectorAll<
       HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | HTMLButtonElement
@@ -170,6 +208,11 @@ async function saveDraft(get: () => MatrixEditorContext, form: HTMLFormElement) 
     draft.error = form.querySelector<HTMLElement>(".form-error")?.textContent ?? undefined;
     return;
   }
+  finishSave(get, draft, selected);
+}
+function finishSave(get: () => MatrixEditorContext, draft: MatrixDraft, selected: string) {
+  const context = get(),
+    { state } = context;
   state.matrixDraft = null;
   state.selected = selected;
   state.historySubject = null;
@@ -220,7 +263,7 @@ export function createGridEditor(get: () => MatrixEditorContext) {
       binding.cancelSelection();
       beginEdit(get, ...args);
     },
-    save: (form) => saveDraft(get, form),
+    save: (form, preview) => saveDraft(get, form, preview),
     cancel: () => cancelGridEdit(get),
   };
   binding = createMatrixInput(get, actions);
