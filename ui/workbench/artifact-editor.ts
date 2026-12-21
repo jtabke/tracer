@@ -14,27 +14,30 @@ import { propertyUpdate, changedProperties } from "./property-update.ts";
 import type { PropertyEditor } from "./property-edits.ts";
 export function createArtifactEditor(context: EditingContext, properties: PropertyEditor) {
   const { app, state, native, notify, render } = context;
+  const subjectKey = () => state.pinnedInspector ?? state.selected;
   function rememberDraft() {
-    const draft = state.drafts.get(state.selected) ?? {};
+    const key = subjectKey();
+    const draft = state.drafts.get(key) ?? {};
     const inline = app.querySelector<HTMLTextAreaElement>("#inline-value");
     if (state.inlineField && inline) {
-      state.drafts.set(state.selected, { ...draft, [state.inlineField]: inline.value });
+      state.drafts.set(key, { ...draft, [state.inlineField]: inline.value });
     } else if (state.editing && app.querySelector(".editor-fields")) {
       const captured = { ...draft };
       for (const field of textFields)
         captured[field] =
           app.querySelector<HTMLInputElement | HTMLTextAreaElement>(`#draft-${field}`)?.value ??
           draft[field];
-      state.drafts.set(state.selected, captured);
+      state.drafts.set(key, captured);
     }
   }
   function beginDraft() {
-    const record = context.model().records.get(state.selected);
+    const key = subjectKey();
+    const record = context.model().records.get(key);
     if (!record || state.revision !== context.head()) return false;
     if (record.id && !properties.available(record.id)) return false;
     notify("");
-    if (!state.drafts.has(state.selected))
-      state.drafts.set(state.selected, {
+    if (!state.drafts.has(key))
+      state.drafts.set(key, {
         title: record.title,
         statement: record.statement,
         acceptance: String(record.fields.acceptance ?? ""),
@@ -49,7 +52,7 @@ export function createArtifactEditor(context: EditingContext, properties: Proper
     return record && context.schema().entityTypes[record.type]?.fields?.[field]?.type === "string";
   }
   function beginInline(field: TextField) {
-    if (!supportsTextField(context.model().records.get(state.selected), field)) return;
+    if (!supportsTextField(context.model().records.get(subjectKey()), field)) return;
     rememberDraft();
     if (!beginDraft()) return;
     state.inlineField = field;
@@ -106,8 +109,9 @@ export function createArtifactEditor(context: EditingContext, properties: Proper
 
   async function applyDraft(field: TextField | null = null, preview = false) {
     rememberDraft();
-    const record = context.model().records.get(state.selected),
-      draft = state.drafts.get(state.selected);
+    const key = subjectKey();
+    const record = context.model().records.get(key),
+      draft = state.drafts.get(key);
     if (state.revision !== context.head() || !record || !draft) return;
     if (!validateArtifactDraft(record, draft)) return;
     if (field && !supportsTextField(record, field)) {
@@ -201,19 +205,20 @@ export function createArtifactEditor(context: EditingContext, properties: Proper
     return confirmed;
   }
   function cancelEditAction() {
-    state.drafts.delete(state.selected);
+    state.drafts.delete(subjectKey());
     state.editing = false;
     render();
     focusArtifactControl(null);
   }
 
   function cancelInlineAction() {
+    const key = subjectKey();
     const field = state.inlineField;
-    const record = context.model().records.get(state.selected);
-    const draft = state.drafts.get(state.selected);
+    const record = context.model().records.get(key);
+    const draft = state.drafts.get(key);
     const remaining = record && draft && cancelTextDraft(record, draft, field!);
-    if (remaining) state.drafts.set(state.selected, remaining);
-    else state.drafts.delete(state.selected);
+    if (remaining) state.drafts.set(key, remaining);
+    else state.drafts.delete(key);
     state.inlineField = null;
     render();
     focusArtifactControl(field);

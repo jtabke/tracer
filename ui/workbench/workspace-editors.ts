@@ -10,15 +10,17 @@ type Options = Omit<Parameters<typeof createRecordTable>[0], "properties" | "ins
 };
 // A closed, untouched form must not turn into an apparent edit after a different surface saves.
 export function releaseCleanEditors({ state, model }: Pick<EditingContext, "state" | "model">) {
+  const inspected = state.pinnedInspector ?? state.selected;
   for (const [key, draft] of state.drafts) {
-    if (state.selected === key && (state.inlineField || state.editing)) continue;
+    if (inspected === key && (state.inlineField || state.editing)) continue;
     if (!textDraftChanged(model().records.get(key), draft)) state.drafts.delete(key);
   }
 }
 function inspectorOwns({ state, records }: Options, id: string) {
+  const inspected = state.pinnedInspector ?? state.selected;
   for (const [key, draft] of state.drafts) {
     if (draft.expectedId !== id) continue;
-    if (state.selected === key && (state.inlineField || state.editing)) return true;
+    if (inspected === key && (state.inlineField || state.editing)) return true;
     if (textDraftChanged(records().get(key), draft)) return true;
   }
   return false;

@@ -4,6 +4,8 @@ import {
   createNavigationState,
   createWorkspaceNavigation,
 } from "../ui/workbench/workspace-navigation.ts";
+import { graphCreateOptions } from "../ui/workbench/graph-authoring.ts";
+import type { SchemaObject } from "../src/core/model.ts";
 
 type Options = Parameters<typeof createWorkspaceNavigation>[0];
 function fixture(overrides: Partial<Options> = {}) {
@@ -240,4 +242,66 @@ test("drawer editing focuses the editor while historical inspection keeps its re
   navigation.showDetails(true);
   assert.equal(state.editing, false);
   assert.deepEqual(calls.at(-1), ["focus", "inspector-close"]);
+});
+
+test("pinned inspector stays anchored across selection and docked perspective switches", () => {
+  const { state, navigation } = fixture();
+  navigation.pinInspectorAction();
+  assert.equal(state.pinnedInspector, "A");
+  state.editing = true;
+  navigation.select("B");
+  assert.equal(state.selected, "B");
+  assert.equal(state.pinnedInspector, "A");
+  assert.equal(state.editing, true);
+
+  navigation.changePerspective("table");
+  assert.equal(state.inspector, true);
+  assert.equal(state.pinnedInspector, "A");
+
+  navigation.followSelectedAction();
+  assert.equal(state.pinnedInspector, null);
+  assert.equal(state.editing, false);
+  assert.equal(state.inspector, true);
+
+  navigation.pinInspectorAction();
+  assert.equal(state.pinnedInspector, "B");
+  navigation.closeDetails();
+  assert.equal(state.pinnedInspector, null);
+  assert.equal(state.inspector, false);
+});
+
+test("graph create options derive schema-legal labels and ignore reference relationships", () => {
+  const engineering: SchemaObject = {
+    id: "project",
+    version: 1,
+    entityTypes: {
+      sys: { fields: {} },
+      cmp: { fields: {} },
+    },
+    relationshipTypes: {
+      depends_on: { source: ["sys"], target: ["cmp"], fields: {} },
+      decomposes_into: { source: ["sys"], target: ["cmp"], fields: {} },
+      references: { reference: true, fields: {} },
+    },
+  };
+  const sysOps = graphCreateOptions(engineering, "sys");
+  assert.deepEqual(sysOps.outgoing, ["decomposes_into", "depends_on"]);
+  assert.equal(sysOps.outgoingLabel, "+ Child");
+  assert.deepEqual(sysOps.incoming, []);
+
+  const cmpOps = graphCreateOptions(engineering, "cmp");
+  assert.deepEqual(cmpOps.incoming, ["decomposes_into", "depends_on"]);
+  assert.equal(cmpOps.incomingLabel, "+ Parent");
+  assert.deepEqual(cmpOps.outgoing, []);
+
+  const custom: SchemaObject = {
+    id: "project",
+    version: 1,
+    entityTypes: { claim: { fields: {} }, source: { fields: {} } },
+    relationshipTypes: {
+      supports: { source: ["source"], target: ["claim"], fields: {} },
+    },
+  };
+  assert.equal(graphCreateOptions(custom, "source").outgoingLabel, "+ Outgoing");
+  assert.equal(graphCreateOptions(custom, "claim").incomingLabel, "+ Upstream");
 });

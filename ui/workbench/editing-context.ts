@@ -7,6 +7,7 @@ export type EditingRecord = Omit<WorkspaceEntity, "id"> & { id?: string; localGe
 type EditingModel = { records: Map<string, EditingRecord>; links: WorkspaceRelationship[] };
 type EditingState = {
   selected: string;
+  pinnedInspector?: string | null;
   revision: number;
   inlineField: TextField | null;
   editing: boolean;

@@ -15,6 +15,7 @@ import { matrixColumns, matrixColumnChoices } from "./matrix-columns.ts";
 import { createNavigationState, createWorkspaceNavigation } from "./workspace-navigation.ts";
 import { rowPath } from "./matrix-selection.ts";
 import { graphEdges, graphPanel, updateGraphNodes } from "./graph-renderer.ts";
+import { graphCreateOptions, openGraphCreateConnected } from "./graph-authoring.ts";
 import { createGraphLayout } from "./graph-layout.ts";
 import { createGraphInput } from "./graph-input.ts";
 import { listenWorkbenchEvents } from "./workspace-events.ts";
@@ -414,6 +415,8 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     selectSubject,
     showDetails: showTextDetails,
     closeDetails,
+    pinInspectorAction,
+    followSelectedAction,
     changePerspective: switchView,
     visitRevision,
     openArtifactAction,
@@ -1169,6 +1172,31 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
       };
     }
   }
+  function nodeCreateButtons(record, atHead) {
+    if (!native || !record) return "";
+    const ops = graphCreateOptions(workspace.data.schema, record.type);
+    const disabled = atHead ? "" : "disabled";
+    const child = ops.outgoing.length
+      ? `<button data-node-action="add-child" ${disabled} title="Create and connect a record">${e(ops.outgoingLabel)}</button>`
+      : "";
+    const parent = ops.incoming.length
+      ? `<button data-node-action="add-parent" ${disabled} title="Create and connect an upstream record">${e(ops.incomingLabel)}</button>`
+      : "";
+    return child + parent;
+  }
+  function toolbarOverlapsNode(canvas, toolbarLeft, toolbarTop) {
+    if (!state.fittedTitles) return false;
+    const bounds = canvas.getBoundingClientRect();
+    return [...canvas.querySelectorAll(".node")].some((node) => {
+      const r = node.getBoundingClientRect();
+      return (
+        r.right > bounds.left + toolbarLeft &&
+        r.left < bounds.left + toolbarLeft + 280 &&
+        r.bottom > bounds.top + toolbarTop &&
+        r.top < bounds.top + toolbarTop + 36
+      );
+    });
+  }
   function drawNodeActions() {
     const layer = document.querySelector(".node-action-layer"),
       point = state.layout.has(state.selected)
@@ -1183,28 +1211,49 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     const nodeHeight = (selectedNode?.offsetHeight ?? 66) * state.camera.zoom;
     let toolbarTop = Math.max(9, Math.min(viewport.height - 44, y - nodeHeight / 2 - 48));
     const toolbarLeft = Math.max(12, Math.min(canvas.clientWidth - 294, x - 140));
-    const canvasBounds = canvas.getBoundingClientRect();
-    if (
-      state.fittedTitles &&
-      [...canvas.querySelectorAll(".node")].some((node) => {
-        const r = node.getBoundingClientRect();
-        return (
-          r.right > canvasBounds.left + toolbarLeft &&
-          r.left < canvasBounds.left + toolbarLeft + 280 &&
-          r.bottom > canvasBounds.top + toolbarTop &&
-          r.top < canvasBounds.top + toolbarTop + 36
-        );
-      })
-    )
-      toolbarTop = 9;
-    layer.innerHTML = `<div class="node-actions" role="toolbar" aria-label="Actions for ${e(state.selected)}" data-style="left:${toolbarLeft}px;top:${toolbarTop}px"><button data-node-action="expand" title="Expand recorded neighbors">Expand <span>＋</span></button>${state.expansions.has(state.selected) ? '<button data-node-action="collapse">Collapse</button>' : ""}<button data-node-action="connect" ${state.revision !== workspace.head ? "disabled" : ""}>Connect</button><button data-node-action="edit" ${state.revision !== workspace.head ? "disabled" : ""}>Edit</button><button data-node-action="more" aria-label="More node actions">···</button>${state.more ? `<div class="node-more"><button data-action="details">Inspect</button><button data-action="open-artifact">Open artifact</button><button data-action="pin">${state.pinned.has(state.selected) ? "Unpin position" : "Pin position"}</button><button data-action="focus">Focus neighborhood</button></div>` : ""}</div>`;
+    if (toolbarOverlapsNode(canvas, toolbarLeft, toolbarTop)) toolbarTop = 9;
+    const record = model.records.get(state.selected);
+    const atHead = state.revision === workspace.head;
+    const collapse = state.expansions.has(state.selected)
+      ? '<button data-node-action="collapse">Collapse</button>'
+      : "";
+    const moreMenu = state.more
+      ? `<div class="node-more"><button data-action="details">Inspect</button><button data-action="open-artifact">Open artifact</button><button data-action="pin">${state.pinned.has(state.selected) ? "Unpin position" : "Pin position"}</button><button data-action="focus">Focus neighborhood</button></div>`
+      : "";
+    layer.innerHTML = `<div class="node-actions" role="toolbar" aria-label="Actions for ${e(state.selected)}" data-style="left:${toolbarLeft}px;top:${toolbarTop}px"><button data-node-action="expand" title="Expand recorded neighbors">Expand <span>＋</span></button>${collapse}${nodeCreateButtons(record, atHead)}<button data-node-action="connect" ${atHead ? "" : "disabled"}>Connect</button><button data-node-action="edit" ${atHead ? "" : "disabled"}>Edit</button><button data-node-action="more" aria-label="More node actions">···</button>${moreMenu}</div>`;
     applyGeometry(layer);
+    const toolbarEl = layer.querySelector(".node-actions");
+    if (toolbarEl) {
+      const clampedLeft = Math.max(
+        12,
+        Math.min(canvas.clientWidth - toolbarEl.offsetWidth - 12, x - toolbarEl.offsetWidth / 2),
+      );
+      toolbarEl.style.left = `${clampedLeft}px`;
+    }
     layer
       .querySelectorAll("[data-node-action]")
       .forEach((button) => (button.onclick = () => nodeAction(button.dataset.nodeAction)));
     layer
       .querySelectorAll("[data-action]")
       .forEach((button) => (button.onclick = () => action(button.dataset.action)));
+  }
+  function placeConnectedNode(anchorKey, nextKey, direction) {
+    const origin = state.layout.get(anchorKey);
+    if (!origin) return;
+    const dx = direction === "outgoing" ? 240 : -240;
+    const siblings = [...state.layout.values()].filter(
+      (pt) => Math.abs(pt.x - (origin.x + dx)) < 90,
+    ).length;
+    state.layout.set(nextKey, { x: origin.x + dx, y: origin.y + siblings * 88 });
+  }
+  function openGraphCreate(direction) {
+    const anchor = model.records.get(state.selected);
+    if (!anchor) return;
+    openGraphCreateConnected(
+      { ...editingContext, openDialog, placeConnected: placeConnectedNode },
+      anchor,
+      direction,
+    );
   }
   function nodeAction(name) {
     if (name === "expand") expand();
@@ -1216,6 +1265,8 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
         if (!protectedKeys.has(key) && key !== state.selected) state.visible.delete(key);
       render();
     }
+    if (name === "add-child") openGraphCreate("outgoing");
+    if (name === "add-parent") openGraphCreate("incoming");
     if (name === "connect") openConnect();
     if (name === "edit") showDetails(true);
     if (name === "more") {
@@ -1590,6 +1641,8 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     "assess-evidence": assessEvidenceAction,
     details: () => showDetails(),
     "close-inspector": () => closeDetails(),
+    "pin-inspector": pinInspectorAction,
+    "follow-selected": followSelectedAction,
     edit: () => showDetails(true),
     "cancel-edit": cancelEditAction,
     "apply-edit": () => applyDraft(),
@@ -1734,8 +1787,9 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
   function verifySelectedRequirement() {
     if (!native || state.revision !== workspace.head || state.readBlocked || writesBlocked())
       return;
+    const inspected = state.pinnedInspector ?? state.selected;
     const requirement = native.projectSnapshot.entities.find(
-      (entity) => (entity.key ?? entity.id) === state.selected,
+      (entity) => (entity.key ?? entity.id) === inspected,
     );
     if (
       requirement &&

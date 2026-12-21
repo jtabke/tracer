@@ -8,6 +8,61 @@ import type { WorkspaceRelationship, WorkspaceRevision } from "./workspace-snaps
 function previewButton(native: boolean) {
   return native ? '<button data-action="preview-edit">Preview change</button>' : "";
 }
+const pinIcon =
+  '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5 13.5 6.5 11 9 11.5 12 8.5 9 5.5 12 4 10.5 7 7.5 4 4.5 7 5Z"/><path d="m2.5 13.5 3-3"/></svg>';
+function pinButtonMarkup(
+  full: boolean,
+  isPinned: boolean,
+  key: string,
+  e: (value: unknown) => string,
+) {
+  if (full) return "";
+  const label = isPinned ? "Unpin inspector" : `Pin inspector to ${e(key)}`;
+  const title = isPinned ? "Unpin inspector" : "Pin inspector while exploring";
+  return `<button data-action="pin-inspector" aria-pressed="${isPinned}" aria-label="${label}" title="${title}">${pinIcon}</button>`;
+}
+function inspectorStateLabel(
+  local: boolean,
+  historical: boolean,
+  perspective: string,
+  revision: number,
+  head: number,
+) {
+  if (local && !historical) return `Local edit · based on r${head}`;
+  const kind = perspective === "history" ? "Artifact state" : "Artifact";
+  return `${kind} · r${revision} · ${historical ? "Historical" : "Latest"}`;
+}
+function groupRecordLinks(
+  links: readonly WorkspaceRelationship[],
+  key: string,
+  relationshipLabel: (type: string, outgoing: boolean) => string,
+) {
+  const groups = new Map<
+    string,
+    { link: WorkspaceRelationship; key: string; outgoing: boolean }[]
+  >();
+  const matched = links.filter((link) => link.source === key || link.target === key);
+  for (const link of matched) {
+    const outgoing = link.source === key;
+    const label = relationshipLabel(link.type, outgoing);
+    const bucket = groups.get(label) ?? [];
+    bucket.push({ link, key: outgoing ? link.target : link.source, outgoing });
+    groups.set(label, bucket);
+  }
+  return { links: matched, groups };
+}
+function pinnedBanner(
+  pinned: string,
+  selected: string,
+  mono: (value: unknown) => string,
+  e: (value: unknown) => string,
+) {
+  const follow =
+    selected && selected !== pinned
+      ? `<button data-action="follow-selected">Inspect ${e(selected)}</button>`
+      : "";
+  return `<div class="inspector-pinned-bar" role="status"><span>Pinned · ${mono(pinned)}${selected && selected !== pinned ? ` · Viewing ${mono(selected)}` : ""}</span><div>${follow}<button data-action="pin-inspector">Unpin</button></div></div>`;
+}
 type ReachableTrace = {
   entries: { key: string; keys: string[]; links: string[] }[];
   truncated: boolean;
@@ -16,7 +71,13 @@ export type InspectorRenderContext = {
   state: Readonly<
     Pick<
       EditingContext["state"],
-      "selected" | "revision" | "inlineField" | "editing" | "sheetState" | "edge"
+      | "selected"
+      | "pinnedInspector"
+      | "revision"
+      | "inlineField"
+      | "editing"
+      | "sheetState"
+      | "edge"
     >
   > & {
     readonly artifactFull: boolean;
@@ -115,15 +176,17 @@ export function renderInspector(context: InspectorRenderContext): string {
   function inspector() {
     if ((state.perspective === "matrix" || native) && state.edge && !state.artifactFull)
       return relationshipInspector();
-    const record = model.records.get(state.selected),
+    const subjectKey = state.pinnedInspector ?? state.selected;
+    const isPinned = Boolean(state.pinnedInspector);
+    const record = model.records.get(subjectKey),
       mode = panelMode(),
       historical = state.revision !== head;
     const modal = mode === "drawer" && !state.artifactFull;
     const shell = (content: string) =>
-      `<aside class="inspector ${state.artifactFull ? "full-artifact" : ""}" data-inspector-context="artifact:${e(state.selected)}:${state.editing ? "edit" : "read"}:${state.artifactFull ? "full" : "panel"}" data-sheet="${state.sheetState}" aria-label="${state.artifactFull ? "Artifact editor" : "Artifact inspector"}" data-style="--inspector-width:${state.width}px" ${modal ? 'role="dialog" aria-modal="true" aria-labelledby="artifact-heading"' : ""}>${content}</aside>`;
+      `<aside class="inspector ${state.artifactFull ? "full-artifact" : ""}" data-inspector-context="artifact:${e(subjectKey)}:${state.editing ? "edit" : "read"}:${state.artifactFull ? "full" : "panel"}" data-sheet="${state.sheetState}" aria-label="${state.artifactFull ? "Artifact editor" : "Artifact inspector"}" data-style="--inspector-width:${state.width}px" ${modal ? 'role="dialog" aria-modal="true" aria-labelledby="artifact-heading"' : ""}>${content}</aside>`;
     if (!record)
       return shell(
-        `<div class="inspector-top">${mono(state.selected)}<button data-action="close-inspector" aria-label="Close inspector">×</button></div><p>This artifact does not exist at revision ${state.revision}.</p><button data-action="latest">Return to latest</button>`,
+        `<div class="inspector-top">${mono(subjectKey)}<button data-action="close-inspector" aria-label="Close inspector">×</button></div>${isPinned ? pinnedBanner(subjectKey, state.selected, mono, e) : ""}<p>This artifact does not exist at revision ${state.revision}.</p><button data-action="latest">Return to latest</button>`,
       );
     if (mode === "sheet" && !state.artifactFull && state.sheetState === "collapsed")
       return shell(
@@ -141,7 +204,28 @@ export function renderInspector(context: InspectorRenderContext): string {
         .reverse();
     }
     function renderHeader(record: EditingRecord) {
-      return `${mode === "docked" && !state.artifactFull ? `<div class="inspector-resize" role="separator" tabindex="0" aria-label="Resize artifact inspector" aria-orientation="vertical" aria-valuemin="300" aria-valuemax="460" aria-valuenow="${state.width}"></div>` : ""}<div class="inspector-state">${state.localEntities.has(record.key) && !historical ? `Local edit · based on r${head}` : `${state.perspective === "history" ? "Artifact state" : "Artifact"} · r${state.revision} · ${state.revision === head ? "Latest" : "Historical"}`}</div><div class="inspector-top"><div>${mono(record.key)}<span class="version">v${record.version}</span></div><div class="inspector-actions">${mode === "sheet" && !state.artifactFull ? '<button data-action="collapse-sheet" aria-label="Collapse artifact details">↓</button>' : ""}${!state.artifactFull ? '<button data-action="open-artifact" aria-label="Open artifact editor" title="Open artifact editor">↗</button>' : ""}<button data-action="edit" ${historical ? "disabled" : ""} aria-label="Edit artifact" title="Edit artifact">✎</button><button data-action="close-inspector" aria-label="${state.artifactFull ? "Close artifact editor" : "Close inspector"}">×</button></div></div><p class="type-label">${icon(record.type)}${e(typeName(record.type))}${state.localEntities.has(record.key) && !historical ? '<span class="local-dot">Local edit</span>' : ""}</p>`;
+      const local = state.localEntities.has(record.key);
+      const resize =
+        mode === "docked" && !state.artifactFull
+          ? `<div class="inspector-resize" role="separator" tabindex="0" aria-label="Resize artifact inspector" aria-orientation="vertical" aria-valuemin="300" aria-valuemax="460" aria-valuenow="${state.width}"></div>`
+          : "";
+      const collapse =
+        mode === "sheet" && !state.artifactFull
+          ? '<button data-action="collapse-sheet" aria-label="Collapse artifact details">↓</button>'
+          : "";
+      const expand = !state.artifactFull
+        ? '<button data-action="open-artifact" aria-label="Open artifact editor" title="Open artifact editor">↗</button>'
+        : "";
+      const closeLabel = state.artifactFull ? "Close artifact editor" : "Close inspector";
+      const localDot = local && !historical ? '<span class="local-dot">Local edit</span>' : "";
+      const stateText = inspectorStateLabel(
+        local,
+        historical,
+        state.perspective,
+        state.revision,
+        head,
+      );
+      return `${resize}<div class="inspector-state">${stateText}</div>${isPinned ? pinnedBanner(record.key, state.selected, mono, e) : ""}<div class="inspector-top"><div>${mono(record.key)}<span class="version">v${record.version}</span></div><div class="inspector-actions">${collapse}${pinButtonMarkup(state.artifactFull, isPinned, record.key, e)}${expand}<button data-action="edit" ${historical ? "disabled" : ""} aria-label="Edit artifact" title="Edit artifact">✎</button><button data-action="close-inspector" aria-label="${closeLabel}">×</button></div></div><p class="type-label">${icon(record.type)}${e(typeName(record.type))}${localDot}</p>`;
     }
     function renderFields(record: EditingRecord) {
       const names = textFields.filter((field) => supportsTextField(record, field));
@@ -158,17 +242,8 @@ export function renderInspector(context: InspectorRenderContext): string {
       return `<section class="reachable-trace"><div class="inspector-section-heading"><h3>Reachable in trace <span>${reachable.entries.length}${reachable.truncated ? "+" : ""}</span></h3></div><p class="trace-scope-note">Current matrix path · up to ${state.matrixSteps.length} steps</p>${reachable.entries.map((item) => `<button class="reachable-entry" data-trace-route="${e(JSON.stringify(item.links))}">${mono(item.key)}<strong>${e(model.records.get(item.key)?.title ?? item.key)}</strong><small>${item.keys.map(e).join(" → ")}</small></button>`).join("")}${!reachable.entries.length ? `<p class="trace-scope-note">${data.partial ? "No indirect matches in the loaded neighborhood." : "No indirect matches in this configured path."}</p>` : ""}${reachable.truncated ? '<p class="trace-scope-note">Bounded path view; narrow the configured trace.</p>' : ""}</section>`;
     }
 
-    const draft: TextDraft = state.drafts.get(record.key) ?? record,
-      groups = new Map<string, { link: WorkspaceRelationship; key: string; outgoing: boolean }[]>(),
-      links = model.links.filter(
-        (link) => link.source === record.key || link.target === record.key,
-      );
-    for (const link of links) {
-      const outgoing = link.source === record.key,
-        label = relationshipLabel(link.type, outgoing);
-      if (!groups.has(label)) groups.set(label, []);
-      groups.get(label)!.push({ link, key: outgoing ? link.target : link.source, outgoing });
-    }
+    const draft: TextDraft = state.drafts.get(record.key) ?? record;
+    const { links, groups } = groupRecordLinks(model.links, record.key, relationshipLabel);
     const ownHistory = renderOwnHistory(record);
     const header = renderHeader(record);
     const fields = renderFields(record);
@@ -176,14 +251,15 @@ export function renderInspector(context: InspectorRenderContext): string {
     const reachable = context.reachableTrace(record.key);
     const reachableSection = renderReachableSection();
     const recent = `<section class="artifact-history"><div class="inspector-section-heading"><h3>Recent history</h3><button data-action="artifact-history" aria-label="View artifact history">↗</button></div>${ownHistory.map((entry) => `<button data-artifact-event="${entry.projectRevision}">${mono(`r${entry.projectRevision}`)}<span>${entry.version === 1 ? "Created" : `Updated to v${entry.version}`}</span></button>`).join("")}</section>`;
+    const sections = state.editing
+      ? ""
+      : recordedProperties(record, e) + relationships + reachableSection + recent;
     return shell(
       header +
         referenceAction(native, historical, record.key, e, context.canVerify(record)) +
         fields +
         retainedArtifactDraft(record) +
-        (!state.editing
-          ? recordedProperties(record, e) + relationships + reachableSection + recent
-          : ""),
+        sections,
     );
   }
   function retainedArtifactDraft(record: EditingRecord) {

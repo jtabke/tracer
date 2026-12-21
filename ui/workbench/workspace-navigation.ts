@@ -22,6 +22,7 @@ type FocusTarget =
   | { key: string };
 type NavigationState = {
   selected: string;
+  pinnedInspector: string | null;
   visible: Set<string>;
   baseScope: Set<string>;
   perspective: Perspective;
@@ -83,6 +84,7 @@ export function createNavigationState(
 ): NavigationState {
   return {
     selected: root,
+    pinnedInspector: null,
     visible: new Set(keys),
     baseScope: new Set(keys),
     perspective: view === "matrix" || view === "history" || view === "table" ? view : "graph",
@@ -161,8 +163,10 @@ export function createWorkspaceNavigation(options: Options) {
     state.historySubject = null;
     state.edge = null;
     state.more = false;
-    state.editing = false;
-    state.inlineField = null;
+    if (!state.pinnedInspector) {
+      state.editing = false;
+      state.inlineField = null;
+    }
   }
   function select(key: string, open = false) {
     selectSubject(key);
@@ -190,11 +194,36 @@ export function createWorkspaceNavigation(options: Options) {
   function closeDetails() {
     options.rememberDraft();
     state.inspector = false;
+    state.pinnedInspector = null;
     state.artifactFull = false;
     state.inlineField = null;
     state.editing = false;
     options.render();
     options.focus("details");
+  }
+
+  function pinInspectorAction() {
+    options.rememberDraft();
+    if (state.pinnedInspector) {
+      state.pinnedInspector = null;
+      options.notify("Inspector unpinned");
+    } else {
+      state.pinnedInspector = state.selected;
+      state.inspector = true;
+      options.notify(`Inspector pinned to ${state.selected}`);
+    }
+    options.render();
+  }
+
+  function followSelectedAction() {
+    options.rememberDraft();
+    state.pinnedInspector = null;
+    state.edge = null;
+    state.editing = false;
+    state.inlineField = null;
+    state.inspector = true;
+    options.render();
+    options.focus("artifact-heading");
   }
 
   function changePerspective(view: Perspective) {
@@ -205,7 +234,8 @@ export function createWorkspaceNavigation(options: Options) {
       state.historySubject = { key: state.selected, linkId: state.edge };
     if (!state.artifactFull) state.inspectorPrefs[state.perspective] = state.inspector;
     state.perspective = view;
-    state.inspector = state.inspectorPrefs[view] ?? false;
+    const keepPinned = Boolean(state.pinnedInspector && options.panelMode() === "docked");
+    state.inspector = keepPinned || (state.inspectorPrefs[view] ?? false);
     state.artifactFull = false;
     options.render();
     if (view === "matrix" && state.edge) options.revealMatrixRelationship();
@@ -247,7 +277,7 @@ export function createWorkspaceNavigation(options: Options) {
 
   function artifactHistoryAction() {
     state.edge = null;
-    state.historySubject = { key: state.selected, linkId: null };
+    state.historySubject = { key: state.pinnedInspector ?? state.selected, linkId: null };
     state.timelineFilter = "selected";
     changePerspective("history");
     return;
@@ -376,6 +406,8 @@ export function createWorkspaceNavigation(options: Options) {
     selectSubject,
     showDetails,
     closeDetails,
+    pinInspectorAction,
+    followSelectedAction,
     changePerspective,
     visitRevision,
     openArtifactAction,

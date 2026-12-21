@@ -941,3 +941,103 @@ for (const recovery of ["editor", "pending"] as const) {
     expect(app.errors).toEqual([]);
   });
 }
+
+test("Graph node toolbar creates and connects a child atomically and rolls back on stale anchor", async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(app.origin);
+  await selectArtifact(page, "SYS-02");
+  const head = await app.tracer.workspaceClock();
+  const sys02 = await app.tracer.getEntity(app.entities["SYS-02"].id);
+
+  await page.locator('[data-node-action="add-child"]').click();
+  const form = page.locator("#graph-create-form");
+  await expect(form).toBeVisible();
+  await expect(form.locator("[data-route]")).toContainText("SYS-02 → decomposes into →");
+  const suggested = await form.locator('[name="key"]').inputValue();
+  expect(suggested).toMatch(/^CMP-\d+$/);
+  await form.getByLabel(/^Title/).fill("Graph authored calibration check");
+  await form.getByLabel(/^Statement/).fill("Verify calibration table before measurement.");
+  await form.getByLabel(/^Scope/).fill("Calibration table check under SYS-02");
+  await form.getByRole("button", { name: "Create and connect", exact: true }).click();
+  await expect(form).toBeHidden();
+  expect(await app.tracer.workspaceClock()).toBe(head + 1);
+  const created = (await app.tracer.queryEntities({ key: suggested })).items[0];
+  expect(created.fields.title).toBe("Graph authored calibration check");
+  const links = (await app.tracer.queryRelationships({ source: sys02.id, target: created.id }))
+    .items;
+  expect(links).toHaveLength(1);
+  expect(links[0].fields.scope).toBe("Calibration table check under SYS-02");
+  await expect(page.locator(`.node[data-key="${suggested}"]`)).toBeVisible();
+
+  // Stale anchor rolls back both the new record and connection while keeping input
+  await selectArtifact(page, "SYS-02");
+  await page.locator('[data-node-action="add-parent"]').click();
+  await expect(form).toBeVisible();
+  await form.locator('[name="key"]').fill("PRS-ORPHAN");
+  await form.getByLabel(/^Title/).fill("Do not orphan parent");
+  await form.getByLabel(/^Statement/).fill("Should roll back on conflict.");
+  await form.getByLabel(/^Scope/).fill("Rollback scope");
+  await app.tracer.updateEntity(
+    sys02.id,
+    sys02.version,
+    { fields: { ...sys02.fields, title: "Concurrent update" } },
+    (await app.tracer.getSchema())!.version,
+    { actor: "graph-conflict-test" },
+  );
+  const headBeforeConflict = await app.tracer.workspaceClock();
+  await form.getByRole("button", { name: "Create and connect", exact: true }).click();
+  await expect(form.getByRole("alert")).not.toBeEmpty();
+  await expect(form.getByLabel(/^Title/)).toHaveValue("Do not orphan parent");
+  expect(await app.tracer.workspaceClock()).toBe(headBeforeConflict);
+  expect((await app.tracer.queryEntities({ key: "PRS-ORPHAN" })).items).toHaveLength(0);
+  await page.keyboard.press("Escape");
+  expect(app.errors).toEqual([]);
+});
+
+test("Pinned inspector stays on its record across Graph, Table and Matrix and edits only the pinned record", async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(app.origin);
+  await selectArtifact(page, "PRS-02");
+  const prs02 = await app.tracer.getEntity(app.entities["PRS-02"].id);
+  const sys02 = await app.tracer.getEntity(app.entities["SYS-02"].id);
+
+  await page.locator('[data-action="pin-inspector"]').click();
+  await expect(page.locator(".inspector-pinned-bar")).toContainText("Pinned · PRS-02");
+  const loadMore = page.locator('.inspector [data-action="load-connections"]');
+  if (await loadMore.isVisible()) await loadMore.click();
+
+  // Select SYS-02 via direct connections while PRS-02 stays pinned in the inspector
+  await page.locator('.inspector [data-related="SYS-02"]').first().click();
+  await expect(page.locator('.node[data-key="SYS-02"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".inspector-pinned-bar")).toContainText("Viewing SYS-02");
+  await expect(page.locator(".inspector #artifact-heading")).toHaveText(String(prs02.fields.title));
+
+  // Switch to Table and Matrix: pinned inspector remains docked beside both views
+  await page.locator('[data-view="table"]').click();
+  await expect(page.locator(".inspector-pinned-bar")).toContainText("Pinned · PRS-02");
+  await page.locator('[data-view="matrix"]').click();
+  await expect(page.locator(".inspector-pinned-bar")).toContainText("Pinned · PRS-02");
+
+  // Edit statement in the pinned inspector: updates PRS-02, not SYS-02
+  await page.getByRole("button", { name: "Edit statement", exact: true }).click();
+  const updated = String(prs02.fields.statement).replace("10–40 °C", "8–42 °C");
+  await page.locator("#inline-value").fill(updated);
+  await page.locator("#inline-value").press("Control+Enter");
+  await expect(page.getByRole("button", { name: "Edit statement", exact: true })).toContainText(
+    "8–42 °C",
+  );
+  expect((await app.tracer.getEntity(prs02.id)).fields.statement).toBe(updated);
+  expect((await app.tracer.getEntity(sys02.id)).version).toBe(sys02.version);
+
+  // Follow selection switches inspector to SYS-02 and unpins
+  await page.locator('[data-action="follow-selected"]').click();
+  await expect(page.locator(".inspector-pinned-bar")).toHaveCount(0);
+  await expect(page.locator(".inspector")).toContainText("SYS-02");
+  expect(app.errors).toEqual([]);
+});
