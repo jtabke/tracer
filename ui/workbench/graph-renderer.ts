@@ -52,6 +52,29 @@ ${state.pathPreview ? `<div class="matrix-path-context"><span>Selected matrix pa
 }
 
 const layers = new WeakMap<Element, string>();
+type ProposedGraph = {
+  keys: ReadonlySet<string>;
+  edited: ReadonlySet<string>;
+};
+function nodeClass(
+  key: string,
+  state: GraphState,
+  changed: ReadonlySet<string>,
+  related: ReadonlySet<string>,
+  proposed?: ProposedGraph,
+) {
+  return [
+    "node",
+    state.pathLinkIds ? "path-context" : "",
+    changed.has(key) ? "changed" : "",
+    key === state.selected ? "selected" : "",
+    state.fade && !related.has(key) ? "dim" : "",
+    proposed?.keys.has(key) ? "proposed" : "",
+    proposed?.edited.has(key) ? "proposed-edit" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
 export function updateGraphNodes(
   layer: Element,
   state: GraphState,
@@ -63,6 +86,7 @@ export function updateGraphNodes(
   latest: boolean,
   position: (key: string) => Point,
   icon: (type: string) => string,
+  proposed?: ProposedGraph,
 ) {
   const related = new Set([
     state.selected,
@@ -78,7 +102,12 @@ export function updateGraphNodes(
       .map((key) => {
         const record = records.get(key)!,
           point = position(key);
-        return `<button class="node ${state.pathLinkIds ? "path-context" : ""} ${changed.has(key) ? "changed" : ""} ${key === state.selected ? "selected" : ""} ${state.fade && !related.has(key) ? "dim" : ""}" data-key="${e(key)}" data-style="left:${point.x}px;top:${point.y}px" aria-pressed="${key === state.selected}" title="${e(key)}: ${e(record.title)}" aria-label="${e(key)}: ${e(record.title)}"><span class="node-meta">${icon(record.type)}${mono(key)}${changed.has(key) ? '<span class="change-mark" title="Changed in selected revision">Δ</span>' : ""}${state.localEntities.has(key) && latest ? '<span class="local-dot" title="Local edit">●</span>' : ""}</span><strong>${e(record.title)}</strong>${state.density === "expanded" ? `<span class="node-type">${e(typeName(record.type))}</span>` : ""}</button>`;
+        const proposedDot = proposed?.keys.has(key)
+          ? '<span class="proposed-dot" title="Proposed · not saved">Proposed</span>'
+          : proposed?.edited.has(key)
+            ? '<span class="proposed-dot" title="Edited in proposal · not saved">Draft</span>'
+            : "";
+        return `<button class="${nodeClass(key, state, changed, related, proposed)}" data-key="${e(key)}" data-style="left:${point.x}px;top:${point.y}px" aria-pressed="${key === state.selected}" title="${e(key)}: ${e(record.title)}" aria-label="${e(key)}: ${e(record.title)}"><span class="node-meta">${icon(record.type)}${mono(key)}${changed.has(key) ? '<span class="change-mark" title="Changed in selected revision">Δ</span>' : ""}${proposedDot}${state.localEntities.has(key) && latest ? '<span class="local-dot" title="Local edit">●</span>' : ""}</span><strong>${e(record.title)}</strong>${state.density === "expanded" ? `<span class="node-type">${e(typeName(record.type))}</span>` : ""}</button>`;
       })
       .join("");
 
@@ -101,13 +130,17 @@ export function graphEdges(
   changed: ReadonlySet<string>,
   point: (key: string) => Point,
   bottom: () => number,
+  proposedLinks?: ReadonlySet<string>,
 ) {
   function renderEdge(link: Link, d: string, focused: boolean) {
-    return `<g><title>${e(link.source)} → ${e(titleCase(link.type))} → ${e(link.target)}</title><path class="edge ${state.pathLinkIds?.has(link.id) ? "recorded-path" : ""} ${changed.has(link.id) ? "changed-edge" : ""} ${focused ? "focused" : state.fade ? "dim" : ""} ${edgeRoleClass(link.type)}" d="${d}" marker-end="url(#arrow)"/><path class="edgehit" d="${d}" data-edge="${e(link.id)}" tabindex="0" role="button" aria-label="${e(link.source)} ${e(titleCase(link.type))} ${e(link.target)}"/></g>`;
+    const proposed = Boolean(proposedLinks?.has(link.id));
+    const marker = proposed ? "url(#arrow-proposed)" : "url(#arrow)";
+    const kindClass = proposed ? "proposed-edge" : edgeRoleClass(link.type);
+    return `<g><title>${e(link.source)} → ${e(titleCase(link.type))} → ${e(link.target)}${proposed ? " (Proposed · not saved)" : ""}</title><path class="edge ${state.pathLinkIds?.has(link.id) ? "recorded-path" : ""} ${changed.has(link.id) ? "changed-edge" : ""} ${focused ? "focused" : state.fade ? "dim" : ""} ${kindClass}" d="${d}" marker-end="${marker}"/><path class="edgehit" d="${d}" data-edge="${e(link.id)}" tabindex="0" role="button" aria-label="${e(link.source)} ${e(titleCase(link.type))} ${e(link.target)}"/></g>`;
   }
 
   return (
-    `<defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 8 4 0 8" fill="none" stroke="var(--edge)"/></marker></defs>` +
+    `<defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 8 4 0 8" fill="none" stroke="var(--edge)"/></marker><marker id="arrow-proposed" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 8 4 0 8" fill="none" stroke="#d99b43"/></marker></defs>` +
     links
       .map((link) => {
         const a = point(link.source),

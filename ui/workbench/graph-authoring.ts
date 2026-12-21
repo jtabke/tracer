@@ -7,6 +7,7 @@ import { MAX_VISIBLE, titleCase, typeName } from "./presentation.ts";
 import { allowedEndpointTypes, connectionOperation } from "./table-link-editor.ts";
 import type { Direction } from "./table-links.ts";
 import { tableOperation } from "./table-model.ts";
+import type { WorkspaceProposal } from "./workspace-proposal.ts";
 
 export type GraphCreateOptions = {
   outgoing: string[];
@@ -36,6 +37,7 @@ export function graphCreateOptions(schema: SchemaObject, recordType: string): Gr
 }
 
 type GraphAuthorContext = EditingContext & {
+  proposal?: WorkspaceProposal;
   openDialog(title: string, body: string): void;
   placeConnected(anchorKey: string, nextKey: string, direction: Direction): void;
 };
@@ -109,9 +111,12 @@ export function openGraphCreateConnected(
   if (!relations.length) return;
   const heading =
     direction === "outgoing" ? options.outgoingLabel.slice(2) : options.incomingLabel.slice(2);
+  const stageButton = context.proposal
+    ? '<button type="button" data-stage-graph-create>Stage in proposal</button>'
+    : "";
   openDialog(
     `Create connected ${heading.toLowerCase()}`,
-    `<form id="graph-create-form" class="workspace-form"><p data-route></p><label>Relationship<select name="relation">${relations.map((r) => `<option value="${e(r)}">${e(titleCase(r))}</option>`).join("")}</select></label><label>Record type<select name="endpointType"></select></label><label>Identifier<input name="key" required></label><div data-record-fields></div><div data-link-fields></div><p class="form-error" role="alert"></p><div class="connection-form-actions"><button type="submit">Create and connect</button><button type="button" data-cancel-graph-create>Cancel</button></div></form>`,
+    `<form id="graph-create-form" class="workspace-form"><p data-route></p><label>Relationship<select name="relation">${relations.map((r) => `<option value="${e(r)}">${e(titleCase(r))}</option>`).join("")}</select></label><label>Record type<select name="endpointType"></select></label><label>Identifier<input name="key" required></label><div data-record-fields></div><div data-link-fields></div><p class="form-error" role="alert"></p><div class="connection-form-actions"><button type="submit">Create and connect</button>${stageButton}<button type="button" data-cancel-graph-create>Cancel</button></div></form>`,
   );
   const form = dialog.querySelector<HTMLFormElement>("#graph-create-form")!;
   const relationSelect = form.querySelector<HTMLSelectElement>('[name="relation"]')!;
@@ -128,10 +133,10 @@ export function openGraphCreateConnected(
   function activeDraft(targetType: string) {
     let draft = recordDrafts.get(targetType);
     if (!draft) {
-      draft = {
-        key: suggestedKey(context.model().records, targetType),
-        changes: Object.create(null),
-      };
+      const known = context.proposal
+        ? context.proposal.projectEntities(context.model().records as Map<string, never>)
+        : context.model().records;
+      draft = { key: suggestedKey(known, targetType), changes: Object.create(null) };
       recordDrafts.set(targetType, draft);
     }
     return draft;
@@ -204,38 +209,83 @@ export function openGraphCreateConnected(
     dialog.close();
   syncTypes();
 
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    if (state.revision !== context.head()) return;
-    error.textContent = "";
+  function buildOperations() {
     const targetType = typeSelect.value;
     const rel = relationSelect.value;
     const draft = activeDraft(targetType);
     const key = draft.key.trim();
-    if (state.visible.size >= MAX_VISIBLE) {
-      error.textContent = "The view is limited to 50 artifacts.";
-      return;
-    }
+    if (state.visible.size >= MAX_VISIBLE) throw new Error("The view is limited to 50 artifacts.");
+    const createOp = tableOperation(schema, {
+      kind: "create",
+      id: newId,
+      type: targetType,
+      schemaVersion: schema.version,
+      key,
+      changes: draft.changes,
+    });
+    if (createOp.op !== "entity.create") throw new Error("Expected a new record.");
+    const linkOp = connectionOperation(
+      { row: { ...anchor, id: anchor.id! }, schema, direction, type: rel },
+      { ...createOp.input, id: newId, version: 1 },
+      linkDrafts.get(rel) ?? {},
+    );
+    return { key, targetType, rel, createOp, linkOp };
+  }
+
+  function stagedLink(
+    key: string,
+    rel: string,
+    linkOp: Extract<ReturnType<typeof connectionOperation>, { op: "relationship.create" }>,
+  ) {
+    const outgoing = direction === "outgoing";
+    return {
+      id: linkOp.id ?? crypto.randomUUID(),
+      sourceId: linkOp.input.source,
+      sourceKey: outgoing ? anchor.key : key,
+      sourceVersion: outgoing ? anchor.version : 1,
+      targetId: linkOp.input.target,
+      targetKey: outgoing ? key : anchor.key,
+      targetVersion: outgoing ? 1 : anchor.version,
+      type: rel,
+      fields: linkOp.input.fields,
+      schemaVersion: schema.version,
+    };
+  }
+
+  function stageInProposal(store: WorkspaceProposal) {
+    if (state.revision !== context.head()) return;
+    error.textContent = "";
     try {
-      const createOp = tableOperation(schema, {
-        kind: "create",
+      const { key, targetType, rel, createOp, linkOp } = buildOperations();
+      if (context.model().records.has(key)) throw new Error(`Identifier ${key} already exists.`);
+      if (linkOp.op !== "relationship.create") throw new Error("Expected a relationship.");
+      store.stageCreate({
         id: newId,
-        type: targetType,
-        schemaVersion: schema.version,
         key,
-        changes: draft.changes,
+        type: targetType,
+        fields: createOp.input.fields,
+        schemaVersion: schema.version,
       });
-      if (createOp.op !== "entity.create") throw new Error("Expected a new record.");
-      const linkOp = connectionOperation(
-        {
-          row: { ...anchor, id: anchor.id! },
-          schema,
-          direction,
-          type: rel,
-        },
-        { ...createOp.input, id: newId, version: 1 },
-        linkDrafts.get(rel) ?? {},
-      );
+      store.stageLink(stagedLink(key, rel, linkOp));
+      context.placeConnected(anchor.key, key, direction);
+      state.visible.add(key);
+      dialog.close();
+      notify(`${key} staged in proposal · not saved`);
+      render();
+    } catch (reason) {
+      error.textContent = reason instanceof Error ? reason.message : String(reason);
+    }
+  }
+
+  const stageBtn = form.querySelector<HTMLButtonElement>("[data-stage-graph-create]");
+  if (stageBtn && context.proposal) stageBtn.onclick = () => stageInProposal(context.proposal!);
+
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (state.revision !== context.head()) return;
+    error.textContent = "";
+    try {
+      const { key, createOp, linkOp } = buildOperations();
       form.inert = true;
       const result = await commit([createOp, linkOp], error, schema.version).finally(() => {
         form.inert = false;

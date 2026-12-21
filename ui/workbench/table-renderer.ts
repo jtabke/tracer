@@ -6,11 +6,15 @@ import { columnWidthAttr, resizeHandle } from "./table-columns.ts";
 import { linkHeading, linkCell, linkOptions, type Column } from "./table-links.ts";
 import { displayValue, TABLE_ROWS, type TableDraft } from "./table-model.ts";
 import { selectionBar } from "./table-selection.ts";
+import type { StagedCreate } from "./workspace-proposal.ts";
 import type { WorkspaceEntity } from "./workspace-snapshot.ts";
 
 export type TableView = {
   links: Column[];
   pending?: Map<string, Map<string, string>>;
+  canStage?: boolean;
+  proposedCreates?: StagedCreate[];
+  proposedEdits?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   selected: ReadonlySet<string>;
   widths: Map<string, number>;
   type: string;
@@ -67,15 +71,19 @@ function tools(view: TableView) {
   return `<div class="records-tools"><label class="records-type-label"><span class="sr-only">Type</span><select id="records-type" ${disabled}>${options}</select></label><input id="records-filter" aria-label="Filter records" type="search" value="${e(view.query)}" placeholder="${view.more || view.batch ? "Filter this batch" : "Filter by ID or value"}" ${disabled}><button type="button" id="records-collections" ${view.locked || view.historical ? "disabled" : disabled}>Collections…</button><button type="button" id="records-columns" aria-expanded="${view.choosing}" ${disabled}>Columns ▾</button><button type="button" id="records-wrap" aria-pressed="${view.wrap}">Wrap text</button><button type="button" id="records-select" ${noSelect ? "disabled" : disabled}>Select cells</button>${view.summary ? `<span class="collection-summary">${e(view.summary)}</span>` : ""}</div>${columnChoices(view)}`;
 }
 
-function inlineCreateFooter(view: TableView, draft: TableDraft, colCount: number) {
-  const definitions = view.schema.entityTypes[view.type].fields;
-  const linkCells = view.links
+function placeholderLinkCells(view: TableView, text: string) {
+  return view.links
     .filter((col) => col.selected)
     .map(
       (col) =>
-        `<td class="records-new-link" data-col-key="link:${col.direction}"${columnWidthAttr(view.widths, `link:${col.direction}`)}><span class="records-empty">—</span></td>`,
+        `<td class="records-new-link" data-col-key="link:${col.direction}"${columnWidthAttr(view.widths, `link:${col.direction}`)}><span class="records-empty">${text}</span></td>`,
     )
     .join("");
+}
+
+function inlineCreateFooter(view: TableView, draft: TableDraft, colCount: number) {
+  const definitions = view.schema.entityTypes[view.type].fields;
+  const linkCells = placeholderLinkCells(view, "—");
   const visibleCells = view.columns
     .map(
       (name) =>
@@ -113,9 +121,17 @@ function cell(view: TableView, record: WorkspaceEntity, name: string, index: num
   }
   const raw = Object.hasOwn(record.fields, name) ? record.fields[name] : undefined;
   const pending = view.pending?.get(record.id)?.get(name);
-  const value = pending ?? displayValue(raw);
+  const staged = pending === undefined ? view.proposedEdits?.get(record.id)?.get(name) : undefined;
+  const value = pending ?? staged ?? displayValue(raw);
   const short = value.length > 320 ? value.slice(0, 320) + "…" : value;
-  return `<td data-col-key="${e(colKey)}"${widthAttr}><button type="button" ${pending !== undefined ? 'class="range-pending"' : ""} title="${e(short)}" data-col="${index}" tabindex="${tabIndex(view, record.id, index)}" aria-label="${e(record.key)} · ${label(name)}: ${e(short) || "empty"}${pending !== undefined ? " · pending" : ""}">${e(short) || '<span class="records-empty">—</span>'}</button></td>`;
+  const cls =
+    pending !== undefined
+      ? 'class="range-pending"'
+      : staged !== undefined
+        ? 'class="proposal-pending"'
+        : "";
+  const suffix = pending !== undefined ? " · pending" : staged !== undefined ? " · proposed" : "";
+  return `<td data-col-key="${e(colKey)}"${widthAttr}><button type="button" ${cls} title="${e(short)}" data-col="${index}" tabindex="${tabIndex(view, record.id, index)}" aria-label="${e(record.key)} · ${label(name)}: ${e(short) || "empty"}${suffix}">${e(short) || '<span class="records-empty">—</span>'}</button></td>`;
 }
 
 function tabIndex(view: TableView, id: string, col: number) {
@@ -133,16 +149,20 @@ function row(view: TableView, item: WorkspaceEntity, canCheck: boolean) {
 function draftActions(view: TableView, draft: TableDraft, inactive: boolean) {
   const disabled = inactive ? "disabled" : "";
   const save = `<button type="submit" ${disabled}>Save</button>`;
+  const stage = view.canStage
+    ? `<button type="submit" name="stage" ${disabled}>Stage</button>`
+    : "";
   if (draft.kind === "create")
     return (
       save +
-      `<button type="submit" name="again" title="Ctrl/⌘ Shift Enter" ${disabled}>Save and add another</button>`
+      `<button type="submit" name="again" title="Ctrl/⌘ Shift Enter" ${disabled}>Save and add another</button>` +
+      stage
     );
   const next =
     view.records.at(-1)?.id !== draft.id
       ? `<button type="submit" name="down" title="Ctrl/⌘ Shift Enter" ${disabled}>Save &amp; edit below</button>`
       : "";
-  return `${save}${next}<button type="button" id="records-preview" ${disabled}>Preview change</button>`;
+  return `${save}${next}<button type="button" id="records-preview" ${disabled}>Preview change</button>${stage}`;
 }
 
 function draftBar(view: TableView, draft: TableDraft) {
@@ -195,6 +215,23 @@ function tableHead(view: TableView, canCheck: boolean) {
   return `<thead><tr><th scope="col" data-col-key="id"${columnWidthAttr(view.widths, "id")}><span class="records-id-head">${selectAll}Identifier</span>${resizeHandle("id")}</th>${view.links.map((col) => linkHeading(col, view.widths)).join("")}${headings}</tr></thead>`;
 }
 
+function proposedBody(view: TableView) {
+  if (view.historical || !view.proposedCreates?.length) return "";
+  const linkBlanks = placeholderLinkCells(view, "Proposed");
+  const rows = view.proposedCreates
+    .map((item) => {
+      const cells = view.columns
+        .map((name) => {
+          const val = Object.hasOwn(item.fields, name) ? displayValue(item.fields[name]) : "";
+          return `<td data-col-key="field:${e(name)}"${columnWidthAttr(view.widths, `field:${name}`)}><span class="records-proposed-val">${e(val) || '<span class="records-empty">—</span>'}</span></td>`;
+        })
+        .join("");
+      return `<tr data-proposed-id="${e(item.id)}"><th scope="row" data-col-key="id"${columnWidthAttr(view.widths, "id")}><span class="records-proposed-key">${e(item.key)} <em class="proposed-badge">Proposed</em></span></th>${linkBlanks}${cells}</tr>`;
+    })
+    .join("");
+  return `<tbody class="records-proposed" aria-label="Proposed new records">${rows}</tbody>`;
+}
+
 export function renderRecordTable(view: TableView) {
   if (!Object.hasOwn(view.schema.entityTypes, view.type))
     return '<p class="records-tools">Define a record type in Model to start a table.</p>';
@@ -207,6 +244,8 @@ export function renderRecordTable(view: TableView) {
   const footer = creating
     ? inlineCreateFooter(view, draft, colCount)
     : addTriggerFooter(view, colCount);
-  const empty = !body && !creating ? "<p>No matching records in this selection.</p>" : "";
-  return `<form class="record-collection" ${view.wrap ? "data-wrap" : ""} ${view.pending ? "data-range-active" : ""} aria-label="Record collection">${tools(view)}${draft ? draftBar(view, draft) : ""}<fieldset class="records-body" ${view.saving ? "disabled" : ""}><div class="records-scroll"><table role="grid" aria-label="Records" aria-readonly="${view.locked || view.historical}">${tableHead(view, canCheck)}<tbody>${body}</tbody>${footer}</table>${empty}</div></fieldset>${pager(view)}<small>${activeLinks ? "Alt+Enter for links · " : ""}${shortcuts(view)}</small></form>`;
+  const proposed = proposedBody(view);
+  const empty =
+    !body && !proposed && !creating ? "<p>No matching records in this selection.</p>" : "";
+  return `<form class="record-collection" ${view.wrap ? "data-wrap" : ""} ${view.pending ? "data-range-active" : ""} aria-label="Record collection">${tools(view)}${draft ? draftBar(view, draft) : ""}<fieldset class="records-body" ${view.saving ? "disabled" : ""}><div class="records-scroll"><table role="grid" aria-label="Records" aria-readonly="${view.locked || view.historical}">${tableHead(view, canCheck)}<tbody>${body}</tbody>${proposed}${footer}</table>${empty}</div></fieldset>${pager(view)}<small>${activeLinks ? "Alt+Enter for links · " : ""}${shortcuts(view)}</small></form>`;
 }

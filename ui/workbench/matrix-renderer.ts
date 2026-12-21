@@ -12,7 +12,9 @@ import type { MatrixDraft, MatrixEditorContext, RelationshipDraft } from "./matr
 type MatrixRenderContext = Pick<
   MatrixEditorContext,
   "state" | "projection" | "model" | "data" | "head" | "native"
->;
+> & {
+  proposed?: { keys: ReadonlySet<string>; links: ReadonlySet<string> };
+};
 const keyName = (record: Pick<WorkspaceEntity, "key" | "title">) =>
   `${mono(record.key)}<strong>${esc(record.title)}</strong>`;
 
@@ -185,7 +187,14 @@ export function renderGrid(context: MatrixRenderContext) {
                       const info = link
                         ? `${link.source} — ${link.type.replaceAll("_", " ")} → ${link.target}\nDirect relationship ${link.id} · v${link.version}\nArtifacts v${model.records.get(link.source)?.version} → v${record.version}\n${link.scope}`
                         : `${record.key} · v${record.version}\n${record.statement}`;
-                      return `<button tabindex="-1" class="trace-artifact ${link?.id === state.edge ? "active-trace-link" : ""}" data-grid-artifact="${esc(item.key)}" ${link ? `data-matrix-edge="${esc(link.id)}" aria-label="${esc(link.source)} ${esc(link.type.replaceAll("_", " "))} ${esc(link.target)}"` : ""} title="${esc(info)}">${keyName(record)}${parentCount > 1 ? '<span class="shared-reference" title="Shared canonical artifact with multiple recorded sources" aria-label="Shared artifact">↗</span>' : ""}</button>`;
+                      const isProposed = Boolean(
+                        context.proposed?.keys.has(item.key) ||
+                        (link && context.proposed?.links.has(link.id)),
+                      );
+                      const proposedBadge = isProposed
+                        ? '<span class="matrix-proposed-badge" title="Proposed · not saved">Proposed</span>'
+                        : "";
+                      return `<button tabindex="-1" class="trace-artifact ${link?.id === state.edge ? "active-trace-link" : ""} ${isProposed ? "proposed-trace" : ""}" data-grid-artifact="${esc(item.key)}" ${link ? `data-matrix-edge="${esc(link.id)}" aria-label="${esc(link.source)} ${esc(link.type.replaceAll("_", " "))} ${esc(link.target)}"` : ""} title="${esc(info)}">${keyName(record)}${proposedBadge}${parentCount > 1 ? '<span class="shared-reference" title="Shared canonical artifact with multiple recorded sources" aria-label="Shared artifact">↗</span>' : ""}</button>`;
                     })
                     .join("")
                 : source

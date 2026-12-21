@@ -1041,3 +1041,91 @@ test("Pinned inspector stays on its record across Graph, Table and Matrix and ed
   await expect(page.locator(".inspector")).toContainText("SYS-02");
   expect(app.errors).toEqual([]);
 });
+
+test("Unified workspace proposal stages creates, edits and links across Graph and Table and commits atomically", async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(app.origin);
+  const before = await app.tracer.exportProject();
+  const prs02 = await app.tracer.getEntity(app.entities["PRS-02"].id);
+  const sys02 = await app.tracer.getEntity(app.entities["SYS-02"].id);
+
+  // Stage a new connected child directly from Graph
+  await selectArtifact(page, "SYS-02");
+  await page.locator('[data-node-action="add-child"]').click();
+  const graphForm = page.locator("#graph-create-form");
+  const stagedKey = await graphForm.locator('[name="key"]').inputValue();
+  await graphForm.getByLabel(/^Title/).fill("Staged calibration rev");
+  await graphForm
+    .getByLabel(/^Statement/)
+    .fill("Store calibration revision alongside coefficients.");
+  await graphForm.getByLabel(/^Scope/).fill("Proposed calibration metadata");
+  await graphForm.locator("[data-stage-graph-create]").click();
+  await expect(graphForm).toBeHidden();
+
+  const bar = page.locator(".workspace-proposal-bar");
+  await expect(bar).toContainText("Proposed changes · 2");
+  await expect(page.locator(`.node.proposed[data-key="${stagedKey}"]`)).toBeVisible();
+  await expect(page.locator(".edge.proposed-edge")).toHaveCount(1);
+  expect(await app.tracer.exportProject()).toEqual(before);
+
+  // Stage a property edit on PRS-02 from Table
+  await page.locator('[data-view="table"]').click();
+  await page.locator("#records-type").selectOption(prs02.type);
+  const grid = page.getByRole("grid", { name: "Records" });
+  await grid.getByRole("button", { name: /PRS-02 · Statement:/ }).click();
+  const proposedStatement = String(prs02.fields.statement).replace("10–40 °C", "5–45 °C");
+  await grid.getByLabel(/^Statement/).fill(proposedStatement);
+  await page.getByRole("button", { name: "Stage", exact: true }).click();
+  await expect(bar).toContainText("Proposed changes · 3");
+  await expect(grid.locator(".proposal-pending")).toContainText("5–45 °C");
+
+  // Component requirement table shows the staged create in tbody.records-proposed
+  await page.locator("#records-type").selectOption("component_requirement");
+  await expect(grid.locator("tbody.records-proposed")).toContainText(stagedKey);
+  await expect(grid.locator("tbody.records-proposed")).toContainText("Proposed");
+
+  // Historical revisions hide the proposal banner and never contaminate recorded history
+  await page.locator("#revision-range").press("ArrowLeft");
+  await expect(bar).toHaveCount(0);
+  await page.locator('[data-action="latest"]').click();
+  await expect(bar).toContainText("Proposed changes · 3");
+
+  // Review, remove an extra staged edit, then commit the remaining 3 operations atomically
+  await page.locator("#records-type").selectOption(prs02.type);
+  await grid.getByRole("button", { name: /PRS-01 · Title:/ }).click();
+  await grid.getByLabel(/^Title/).fill("Temporary staged title");
+  await page.getByRole("button", { name: "Stage", exact: true }).click();
+  await expect(bar).toContainText("Proposed changes · 4");
+
+  await bar.getByRole("button", { name: "Review proposal…" }).click();
+  const review = page.locator("#workspace-proposal-form");
+  await expect(review).toContainText("Temporary staged title");
+  await review
+    .locator("tr")
+    .filter({ hasText: "PRS-01" })
+    .getByRole("button", { name: "Remove" })
+    .click();
+  await expect(review).not.toContainText("Temporary staged title");
+  await expect(review).toContainText(stagedKey);
+  await expect(review).toContainText("5–45 °C");
+  await expect(review).toContainText(`SYS-02 → decomposes into → ${stagedKey}`);
+  expect(await app.tracer.exportProject()).toEqual(before);
+
+  await review.getByRole("button", { name: "Apply 3 operations" }).click();
+  await expect(review).toBeHidden();
+  await expect(bar).toHaveCount(0);
+
+  const after = await app.tracer.exportProject();
+  expect(after.projectRevision).toBe(before.projectRevision + 1);
+  expect(after.evidence).toEqual(before.evidence);
+  const created = (await app.tracer.queryEntities({ key: stagedKey })).items[0];
+  expect(created.fields.title).toBe("Staged calibration rev");
+  const links = (await app.tracer.queryRelationships({ source: sys02.id, target: created.id }))
+    .items;
+  expect(links).toHaveLength(1);
+  expect((await app.tracer.getEntity(prs02.id)).fields.statement).toBe(proposedStatement);
+  expect(app.errors).toEqual([]);
+});

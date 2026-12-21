@@ -16,6 +16,8 @@ import { createNavigationState, createWorkspaceNavigation } from "./workspace-na
 import { rowPath } from "./matrix-selection.ts";
 import { graphEdges, graphPanel, updateGraphNodes } from "./graph-renderer.ts";
 import { graphCreateOptions, openGraphCreateConnected } from "./graph-authoring.ts";
+import { createWorkspaceProposal } from "./workspace-proposal.ts";
+import { openProposalReview, renderProposalBanner } from "./workspace-proposal-review.ts";
 import { createGraphLayout } from "./graph-layout.ts";
 import { createGraphInput } from "./graph-input.ts";
 import { listenWorkbenchEvents } from "./workspace-events.ts";
@@ -238,10 +240,12 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
       model = workspace.model(state);
     },
   });
+  const proposal = createWorkspaceProposal();
   const { table, inspectorProperties, matrixProperties, resumeOwner } = createWorkspaceEditors({
     native,
     dialog,
     state,
+    proposal,
     open: (title, body) => openDialog(title, body),
     app,
     render,
@@ -260,6 +264,7 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
       state.evidenceDirty ||
       state.matrixDraft ||
       table.hasDraft() ||
+      proposal.count() ||
       [...state.relationshipDrafts].some(
         ([id, draft]) => draft.scope !== model.links.find((link) => link.id === id)?.scope,
       ) ||
@@ -613,14 +618,22 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     state.notice = message;
     document.querySelector("#announcement").textContent = message;
   }
+  function projectedModel() {
+    if (!native || state.revision !== workspace.head || !proposal.count()) return model;
+    return {
+      records: proposal.projectEntities(model.records),
+      links: proposal.projectLinks(model.links),
+    };
+  }
   function visibleKeys() {
+    const view = projectedModel();
     if (state.perspective === "graph" && state.pathPreview)
-      return state.pathPreview.keys.filter((key) => model.records.has(key));
-    return [...state.visible].filter((key) => model.records.has(key));
+      return state.pathPreview.keys.filter((key) => view.records.has(key));
+    return [...state.visible].filter((key) => view.records.has(key));
   }
   function visibleLinks() {
     const keys = new Set(visibleKeys());
-    return model.links.filter(
+    return projectedModel().links.filter(
       (link) =>
         keys.has(link.source) &&
         keys.has(link.target) &&
@@ -1022,7 +1035,11 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
         pendingMatrix: Boolean(state.matrixDraft),
         resume: resumeOwner(record?.id),
       }),
-      banners: renderRevisionBanner() + renderInvestigationBanner() + renderAssessmentSummarySlot(),
+      banners:
+        renderRevisionBanner() +
+        renderProposalBanner(proposal, atHead && Boolean(native)) +
+        renderInvestigationBanner() +
+        renderAssessmentSummarySlot(),
       mode: workareaMode(),
       backdrop: renderInspectorBackdrop(),
       view: renderWorkspacePerspective(),
@@ -1116,17 +1133,24 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
             .map((diff) => diff.after?.key ?? diff.before?.key)
         : [],
     );
+    const view = projectedModel();
+    const atHead = state.revision === workspace.head;
+    const proposed =
+      atHead && proposal.count()
+        ? { keys: proposal.proposedEntityKeys(), edited: proposal.proposedEditedKeys() }
+        : undefined;
     updateGraphNodes(
       scene.querySelector(".node-layer"),
       state,
-      model.records,
+      view.records,
       visibleKeys(),
       visibleLinks(),
       workspace.data.trace,
       changed,
-      state.revision === workspace.head,
+      atHead,
       (key) => projectPoint(state.layout.get(key)),
       icon,
+      proposed,
     );
     applyGeometry(scene);
     transform();
@@ -1148,8 +1172,18 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
         : [],
     );
     const point = (key) => projectPoint(state.layout.get(key));
-    svg.innerHTML = graphEdges(visibleLinks(), state, workspace.data.trace, changed, point, () =>
-      Math.max(...visibleKeys().map((key) => point(key).y)),
+    const proposedLinks =
+      state.revision === workspace.head && proposal.count()
+        ? proposal.proposedLinkIds()
+        : undefined;
+    svg.innerHTML = graphEdges(
+      visibleLinks(),
+      state,
+      workspace.data.trace,
+      changed,
+      point,
+      () => Math.max(...visibleKeys().map((key) => point(key).y)),
+      proposedLinks,
     );
     for (const path of svg.querySelectorAll("[data-edge]")) {
       const open = () => {
@@ -1250,7 +1284,12 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     const anchor = model.records.get(state.selected);
     if (!anchor) return;
     openGraphCreateConnected(
-      { ...editingContext, openDialog, placeConnected: placeConnectedNode },
+      {
+        ...editingContext,
+        proposal: native ? proposal : undefined,
+        openDialog,
+        placeConnected: placeConnectedNode,
+      },
       anchor,
       direction,
     );
@@ -1517,7 +1556,12 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     }
 
     function renderTable() {
-      return renderGrid(matrixContext());
+      const view = projectedModel();
+      const proposed =
+        state.revision === workspace.head && proposal.count()
+          ? { keys: proposal.proposedEntityKeys(), links: proposal.proposedLinkIds() }
+          : undefined;
+      return renderGrid({ ...matrixContext(), model: view, proposed });
     }
     function renderNextConnection() {
       return connection
@@ -1542,14 +1586,15 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
         choices.filter((choice) => choice.type === step.type).map((choice) => choice.targetType),
       )}</select>`;
     };
+    const view = projectedModel();
     const roots = matrixRoots();
     const links = state.pathLinkIds
       ? visibleLinks()
       : state.filter === "all"
-        ? model.links
-        : model.links.filter((link) => link.type === state.filter);
+        ? view.links
+        : view.links.filter((link) => link.type === state.filter);
     const result = (state.matrixPresentation === "grouped" ? groupedTraceRows : traceRows)(
-      model.records,
+      view.records,
       links,
       roots,
       state.matrixSteps,
@@ -1643,6 +1688,17 @@ export async function startWorkbench({ staticData, staticDatabases } = {}) {
     "close-inspector": () => closeDetails(),
     "pin-inspector": pinInspectorAction,
     "follow-selected": followSelectedAction,
+    "review-proposal": () =>
+      openProposalReview(
+        { ...editingContext, openDialog, locked: () => state.readBlocked || writesBlocked() },
+        proposal,
+      ),
+    "discard-proposal": () => {
+      if (!proposal.count()) return;
+      proposal.clear();
+      notify("Workspace proposal discarded.");
+      render();
+    },
     edit: () => showDetails(true),
     "cancel-edit": cancelEditAction,
     "apply-edit": () => applyDraft(),

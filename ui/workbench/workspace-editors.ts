@@ -3,9 +3,11 @@ import { propertyEditor, type Owner } from "./property-edits.ts";
 import { textDraftChanged } from "./artifact-draft.ts";
 import type { EditingContext } from "./editing-context.ts";
 import type { MatrixDraft } from "./matrix-types.ts";
+import type { WorkspaceProposal } from "./workspace-proposal.ts";
 
 type Options = Omit<Parameters<typeof createRecordTable>[0], "properties" | "inspect"> & {
   state: EditingContext["state"] & { matrixDraft: MatrixDraft | null };
+  proposal?: WorkspaceProposal;
   open(title: string, body: string): void;
 };
 // A closed, untouched form must not turn into an apparent edit after a different surface saves.

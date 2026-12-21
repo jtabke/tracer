@@ -12,6 +12,8 @@ import {
 import { suggestedKey } from "../ui/workbench/authoring-policy.ts";
 import { clampColumnWidth, columnWidthAttr } from "../ui/workbench/table-columns.ts";
 import { compatibleRelations } from "../ui/workbench/table-selection.ts";
+import { createWorkspaceProposal } from "../ui/workbench/workspace-proposal.ts";
+import { renderProposalBanner } from "../ui/workbench/workspace-proposal-review.ts";
 import type { SchemaObject } from "../src/core/model.ts";
 
 const schema: SchemaObject = {
@@ -300,4 +302,98 @@ test("Column width clamping and compatible relation discovery obey schema constr
     compatibleRelations(relSchema, "b").map((r) => `${r.direction}:${r.type}`),
     ["incoming:links", "incoming:any", "outgoing:any"],
   );
+});
+
+test("Workspace proposal compiles dependency-ordered operations, cascades removals and guards schema version", () => {
+  const proposal = createWorkspaceProposal();
+  proposal.stageCreate({
+    id: "new-1",
+    key: "CMP-13",
+    type: "component_requirement",
+    fields: { title: "Calibration rev", statement: "Store rev." },
+    schemaVersion: 4,
+  });
+  assert.throws(
+    () =>
+      proposal.stageCreate({
+        id: "new-2",
+        key: "cmp-13",
+        type: "component_requirement",
+        fields: {},
+        schemaVersion: 4,
+      }),
+    /already staged/,
+  );
+  proposal.stageUpdate({
+    id: row.id,
+    key: row.key,
+    type: row.type,
+    version: row.version,
+    before: row.fields,
+    after: { ...row.fields, text: "Updated" },
+    changedFields: ["text"],
+    schemaVersion: 4,
+  });
+  proposal.stageUpdate({
+    id: row.id,
+    key: row.key,
+    type: row.type,
+    version: row.version,
+    before: row.fields,
+    after: { ...row.fields, cost: 5 },
+    changedFields: ["cost"],
+    schemaVersion: 4,
+  });
+  assert.deepEqual(proposal.stagedUpdateFor(row.id)?.changedFields, ["text", "cost"]);
+
+  proposal.stageLink({
+    id: "link-1",
+    sourceId: row.id,
+    sourceKey: row.key,
+    sourceVersion: row.version,
+    targetId: "new-1",
+    targetKey: "CMP-13",
+    targetVersion: 1,
+    type: "decomposes_into",
+    fields: { scope: "calibration" },
+    schemaVersion: 4,
+  });
+  assert.throws(
+    () =>
+      proposal.stageLink({
+        id: "link-dup",
+        sourceId: row.id,
+        sourceKey: row.key,
+        sourceVersion: row.version,
+        targetId: "new-1",
+        targetKey: "CMP-13",
+        targetVersion: 1,
+        type: "decomposes_into",
+        fields: {},
+        schemaVersion: 4,
+      }),
+    /already staged/,
+  );
+  assert.deepEqual(proposal.summary(), { total: 3, creates: 1, updates: 1, links: 1 });
+  assert.match(
+    renderProposalBanner(proposal, true),
+    /Proposed changes · 3.*1 new · 1 edit · 1 link/,
+  );
+  assert.equal(renderProposalBanner(proposal, false), "");
+  const ops = proposal.operations(4);
+  assert.deepEqual(
+    ops.map((o) => o.op),
+    ["entity.create", "entity.update", "relationship.create"],
+  );
+  assert.throws(() => proposal.operations(5), /model changed/);
+
+  const baseRecords = new Map([[row.key, row]]);
+  const projected = proposal.projectEntities(baseRecords);
+  assert.equal(projected.has("CMP-13"), true);
+  assert.equal(baseRecords.has("CMP-13"), false);
+
+  proposal.removeCreate("new-1");
+  assert.deepEqual(proposal.summary(), { total: 1, creates: 0, updates: 1, links: 0 });
+  proposal.clear();
+  assert.equal(proposal.count(), 0);
 });

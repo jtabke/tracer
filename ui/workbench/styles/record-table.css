@@ -479,6 +479,87 @@
 .records-compare .compare-diff td {
   background: var(--selected);
 }
+.workspace-proposal-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 16px;
+  border-bottom: 1px solid #d99b43;
+  background: rgba(217, 155, 67, 0.12);
+  font-size: 12px;
+  color: var(--ink);
+}
+.workspace-proposal-bar strong {
+  color: #e6b462;
+}
+.workspace-proposal-bar span {
+  color: var(--muted);
+}
+.proposal-bar-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.proposal-bar-actions button {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+}
+.proposal-bar-actions button[data-action="review-proposal"] {
+  border-color: #d99b43;
+  color: #e6b462;
+}
+.node.proposed {
+  border-style: dashed;
+  border-color: #d99b43;
+}
+.node.proposed-edit {
+  border-color: #d99b43;
+}
+.proposed-dot {
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  border: 1px solid #d99b43;
+  color: #e6b462;
+  margin-left: auto;
+}
+.edge.proposed-edge {
+  stroke: #d99b43;
+  stroke-dasharray: 6 4;
+  stroke-width: 2;
+}
+.records-proposed tr :is(th, td) {
+  background: rgba(217, 155, 67, 0.08);
+  border-top: 1px dashed #d99b43;
+}
+.records-proposed-key,
+.records-proposed-val {
+  display: block;
+  padding: 6px 9px;
+}
+.proposed-badge,
+.matrix-proposed-badge {
+  font-style: normal;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid #d99b43;
+  color: #e6b462;
+  margin-left: 4px;
+}
+.records-scroll [data-col].proposal-pending {
+  color: #e6b462;
+  text-decoration: underline dashed #d99b43;
+  text-underline-offset: 4px;
+}
+.trace-artifact.proposed-trace {
+  border: 1px dashed #d99b43;
+}
 .records-scroll [data-col] {
   display: block;
   text-align: left;

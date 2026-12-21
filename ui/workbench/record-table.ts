@@ -29,12 +29,15 @@ import {
 } from "./table-model.ts";
 import { renderRecordTable, type TableView } from "./table-renderer.ts";
 import { createRowSelection } from "./table-selection.ts";
+import { changedProperties } from "./property-update.ts";
+import type { WorkspaceProposal } from "./workspace-proposal.ts";
 
 import { createLinkLookup, linkColumn, type Direction, type Connection } from "./table-links.ts";
 import { addConnection, inspectConnection } from "./table-link-editor.ts";
 type Options = Pick<EditingContext, "dialog" | "app" | "render" | "commit" | "notify"> & {
   native: typeof import("./native-client.ts") | null;
   properties: PropertyEditor;
+  proposal?: WorkspaceProposal;
   data(): WorkspaceData;
   records(): Map<string, WorkspaceEntity>;
   selected(): string;
@@ -250,6 +253,19 @@ export function createRecordTable(options: Options) {
 
     return { rows, pinned, active };
   }
+  function collectProposedEdits(rows: WorkspaceEntity[], historical: boolean) {
+    const edits = new Map<string, Map<string, string>>();
+    if (!options.proposal || historical) return edits;
+    for (const row of rows) {
+      const staged = options.proposal.stagedUpdateFor(row.id);
+      if (!staged) continue;
+      const map = new Map<string, string>();
+      for (const field of staged.changedFields)
+        map.set(field, Object.hasOwn(staged.after, field) ? String(staged.after[field]) : "");
+      edits.set(row.id, map);
+    }
+    return edits;
+  }
   function markup() {
     const { schema, tablePage } = options.data();
     if (!("id" in schema))
@@ -268,6 +284,7 @@ export function createRecordTable(options: Options) {
     const widths = widthsByType.get(type) ?? new Map<string, number>();
     widthsByType.set(type, widths);
     column = Math.min(column, columns.length);
+    const canStage = Boolean(options.native && options.proposal && !historical);
     view = {
       schema,
       type,
@@ -278,6 +295,9 @@ export function createRecordTable(options: Options) {
       hidden,
       selected: selection.ids,
       widths,
+      canStage,
+      proposedCreates: canStage ? options.proposal!.createsOfType(type) : [],
+      proposedEdits: collectProposedEdits(rows, historical),
       links: directions.map((direction) =>
         linkColumn(schema, type, direction, choices.get(direction + ":" + type), historical),
       ),
@@ -331,12 +351,15 @@ export function createRecordTable(options: Options) {
     if (options.locked() || options.historical() || draft) return;
     choosing = false;
     selection.clear();
+    const known = options.proposal
+      ? options.proposal.projectEntities(options.records())
+      : options.records();
     draft = {
       kind: "create",
       type,
       id: crypto.randomUUID(),
       schemaVersion: view.schema.version,
-      key: suggestedKey(options.records(), type),
+      key: suggestedKey(known, type),
       changes: {},
     };
     returnToCell = true;
@@ -390,12 +413,51 @@ export function createRecordTable(options: Options) {
     if (next && advance(next)) return;
     cancel();
   }
+  function stageDraft(proposal: TableDraft, op: ReturnType<typeof tableOperation>) {
+    const store = options.proposal;
+    if (!store) return;
+    if (proposal.kind === "create" && op.op === "entity.create") {
+      const key = op.input.key ?? proposal.key.trim();
+      if (options.records().has(key)) throw new Error(`Identifier ${key} already exists.`);
+      store.stageCreate({
+        id: op.id ?? proposal.id,
+        key,
+        type: op.input.type,
+        fields: op.input.fields,
+        schemaVersion: proposal.schemaVersion,
+      });
+      draft = undefined;
+      returnToCell = true;
+      options.notify(`${key} staged in proposal · not saved`);
+      render();
+      return;
+    }
+    if (proposal.kind === "edit" && op.op === "entity.update") {
+      const changedFields = changedProperties(proposal.fields, op.input.fields);
+      if (!changedFields.length) throw new Error("Change a value before staging.");
+      store.stageUpdate({
+        id: proposal.id,
+        key: proposal.key,
+        type: proposal.type,
+        version: proposal.version,
+        before: proposal.fields,
+        after: op.input.fields,
+        changedFields,
+        schemaVersion: proposal.schemaVersion,
+      });
+      draft = undefined;
+      returnToCell = true;
+      options.notify(`${proposal.key} edit staged in proposal · not saved`);
+      render();
+    }
+  }
   async function save(form: HTMLFormElement, action?: string | null) {
     if (!draft || options.locked() || options.historical() || draft.type !== type) return;
     const proposal = draft;
     if (!editable(proposal)) return;
     try {
       const op = tableOperation(view.schema, proposal);
+      if (action === "stage" && options.proposal) return stageDraft(proposal, op);
       const next = action === "down" ? below(proposal) : undefined;
       if (unchanged(proposal, op)) return moveAfterUnchanged(next);
       const error = form.querySelector<HTMLElement>(".form-error")!;
